@@ -9,15 +9,13 @@
 # toolchain is needed at runtime. See docker-compose.yml for the
 # two-service self-hosted stack (multiplayer + social backend).
 
-FROM rust:1.85-bookworm AS build
+FROM rust:1.88-bookworm AS build
 WORKDIR /build
-# Copy the workspace first so dependency layers cache across builds.
-COPY rust/Cargo.toml rust/Cargo.lock ./
-COPY rust/crates/sunbird-protocol/Cargo.toml crates/sunbird-protocol/
-COPY rust/crates/sunbird-server/Cargo.toml crates/sunbird-server/
-RUN cargo fetch
+# Fetch only after complete package targets are available. The lockfile is
+# mandatory for both dependency resolution and the release build.
 COPY rust/ ./
-RUN cargo build --release -p sunbird-server
+RUN cargo fetch --locked
+RUN cargo build --release --locked -p sunbird-server
 
 FROM debian:bookworm-slim
 RUN apt-get update \

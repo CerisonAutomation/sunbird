@@ -2,7 +2,6 @@
 
 > A one-button, side-scrolling arcade glider. Hold to dive, release to soar, chase the daylight across procedurally generated islands.
 
-[![CI](https://github.com/CerisonAutomation/sunbird/actions/workflows/ci.yml/badge.svg)](https://github.com/CerisonAutomation/sunbird/actions/workflows/ci.yml)
 
 ## What it is
 
@@ -53,9 +52,9 @@ progression systems, and the maths core.
 | `pnpm test:coverage` | coverage reporting |
 | `pnpm pvp:check` / `botsim:40` | multiplayer integrity and a 40-pilot race simulation |
 
-CI runs on every push across `ci.yml`, `botsim.yml` and `rust.yml`.
+Hosted CI workflows are not configured in this checkout; run the documented local gates before release.
 
-Secret scanning and static analysis are part of the workflow, not an afterthought:
+Recommended independent security and quality checks (not currently proven hosted gates):
 **gitleaks** for secret detection, **semgrep** for SAST, **knip** for unused code and
 dependencies, **pyright** for type checking, **SonarQube** for code quality gates.
 
@@ -126,7 +125,7 @@ Copy `.env.example` → `.env.local`. All variables are optional — the game ru
 | `npm run test:e2e` | Production-browser smoke tests using desktop/phone Page Objects (`pnpm exec playwright install chromium` once) |
 | `npm run test:mp` | Two-client multiplayer smoke test — needs `npm run dev` **and** the room server running |
 | `npm run botsim` | Headless load test: N real WebSocket pilots on the wire protocol |
-| `npm run botsim:40` | 40-pilot load + anti-cheat + resume run (the CI gate) |
+| `npm run botsim:40` | 40-pilot load + anti-cheat + resume run (local gate) |
 | `npm run physcheck` | Physics determinism harness |
 | `npm run gen-icons` | Regenerate PWA icons |
 
@@ -137,8 +136,8 @@ For the flight/performance changes and measurement limits, see [Flight & perform
 - **Unit** — `npm test`: pure-function coverage across PvP rating, challenges, mastery, economy, ghost codecs, protocol parsing, and bit-exact `Bird.step()` determinism on seeded terrain.
 - **Stability** — the suite is loop-safe: 100 consecutive runs green with zero flakes (each run is independent; no shared state, no wall-clock dependence — season/week tests are timezone-independent).
 - **Multiplayer smoke** — `npm run test:mp` joins two real WebSocket clients to the same room through the dev proxy and asserts roster visibility plus live state frames (`peers-visible=true`, 5+ frames in 4 s).
-- **Load** — `npm run botsim:40`: 40 real WebSocket pilots on the shipped protocol. Gated in `.github/workflows/botsim.yml`; the Rust job requires cheat containment (`--require-anticheat`), so a regression that lets a teleport through fails the build. The same harness runs against the Node reference server (`server/sunbird-server.mjs`), where both implementations must agree: a dropped pilot has to come back to the *same room* it was racing in, and finish places must stay unique per race.
-- **Rust** — `cargo fmt --check`, `cargo clippy`, `cargo test` in [rust/](./rust/).
+- **Load** — `npm run botsim:40`: 40 real WebSocket pilots on the shipped protocol. The local Rust harness can require cheat containment (`--require-anticheat`); no currently active hosted gate is claimed. The same harness runs against the Node reference server (`server/sunbird-server.mjs`), where both implementations must agree: a dropped pilot has to come back to the *same room* it was racing in, and finish places must stay unique per race.
+- **Rust** — `cargo fmt --check`, `cargo clippy --locked`, `cargo test --workspace --locked` in [rust/](./rust/).
 
 ## Builds & portals
 

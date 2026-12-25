@@ -36,9 +36,9 @@ false-rejected, and a rejected frame is **dropped and counted, never fatal to
 the seat**. Counted as `sunbird_legacy_state_rejected_total{reason=…}` with
 reasons `nonFinite`, `outOfBounds`, `distanceRegression`, `speedCap`.
 
-`.github/workflows/botsim.yml` runs 40 headless pilots against this server with
-`--require-anticheat`, so a regression that lets a teleport or an absurd
-magnitude reach another pilot fails the build.
+The local 40-pilot bot harness supports `--require-anticheat`; hosted CI is
+not configured in this checkout. Movement plausibility is not independently
+verified race scoring: legacy finish time/distance remain client reports.
 
 ## Endpoints
 
@@ -47,7 +47,7 @@ magnitude reach another pilot fails the build.
 | `GET /health`, `/ready` | liveness / readiness (also `/healthz`, `/readyz`) |
 | `GET /metrics` | Prometheus text metrics |
 | `GET /v1/hello` | protocol hello + limits |
-| `POST /v1/reconnect-token` | HMAC seat-token issue |
+| `POST /v1/reconnect-token` | HMAC seat-token refresh; valid current token required |
 | `GET /v1/degrade` | capability gate for the browser |
 | `GET /v1/rooms` | ops snapshot: rooms/seats/started counts |
 | `GET /v1/ws` | WebSocket — protocol v1 join/leave/ready/heartbeat/reconnect |
@@ -61,15 +61,29 @@ magnitude reach another pilot fails the build.
   to the longest-seated pilot; empty rooms are torn down.
 - All pilots ready (≥2 seated) → `started` broadcast with a start timestamp.
 - Heartbeat timeout 45 s; a sweeper reaps silent seats every 15 s.
-- Reconnect bumps the seat generation, invalidating older tokens.
+- Join returns a signed token. Refresh accepts the grant's `playerId`, `roomId`,
+  `seatId`, `generation` and `reconnectToken` JSON fields; the token must be
+  unexpired and match the current signed identity, or the request returns 401.
+  Public roster IDs alone cannot obtain a token. Refresh before configured
+  token expiry, and protect the bearer token like a session credential.
+- Reconnect atomically consumes the signed generation and issues a new one;
+  older sockets cannot mutate, remove or mark the replacement disconnected.
+  An unexpected disconnect preserves the seat until heartbeat expiry, while
+  explicit Leave frees it. Reconnect requires both a valid token and a live seat.
 
 ### Legacy transport (`/ws`)
 
 - Same room codes / matchmaking / 40-pilot capacity as the client expects.
 - A single 15 Hz packed `state` broadcast per room; server-assigned `finish`
-  places (clients never decide who won).
+  places by message arrival; finish timing and distance remain untrusted
+  client reports, not a proof of fair play. Negative/out-of-envelope finish
+  claims and repeated finishing identities are rejected; finish frames cannot
+  advance movement-validated distance.
 - `start` is broadcast once at least two pilots are seated and every pilot has
   pressed ready (6 s countdown).
+- Duplicate public device IDs cannot replace an active pilot in a room;
+  each connection has a server-issued internal lease. Legacy transport is
+  not authenticated account identity.
 - Stale seats are reaped after 60 s of silence; empty rooms are torn down
   after a 60 s TTL.
 
@@ -81,16 +95,16 @@ a broadcast-forwarder task connected by a bounded mpsc queue.
 
 ```sh
 cd rust
-cargo test --workspace
-cargo run -p sunbird-server
+cargo test --workspace --locked
+cargo run --locked -p sunbird-server
 # env: SUNBIRD_ENV, SUNBIRD_BIND_ADDR, SUNBIRD_PUBLIC_ORIGINS,
 #      SUNBIRD_RECONNECT_HMAC_SECRET (32+ bytes),
 #      SUNBIRD_RECONNECT_GRACE_SECONDS, SUNBIRD_SHUTDOWN_GRACE_SECONDS,
 #      SUNBIRD_METRICS_BIND_ADDR (optional)
 ```
 
-> The development sandbox used to author this code has no Rust toolchain and
-> no network route to rustup/crates CDNs, so compilation runs in CI instead:
-> `.github/workflows/rust.yml` runs fmt, clippy `-D warnings`, tests, and a
-> release build (uploading the `sunbird-server` binary as an artifact) on
-> every push touching `rust/`.
+The locked dependency graph requires at least Rust 1.88, and the workspace
+packages declare that floor. Tests for this review were run on Rust 1.101.0;
+the exact minimum toolchain and container image still require independent
+verification. Run fmt, clippy and the locked tests/build locally before
+release; hosted workflows are not currently present in this checkout.

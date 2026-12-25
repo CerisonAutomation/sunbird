@@ -129,6 +129,7 @@ enum Outbox {
 /* ------------------------------ room state ------------------------------ */
 
 struct Pilot {
+    connection_id: Uuid,
     id: String,
     name: String,
     skin: String,
@@ -198,10 +199,18 @@ impl LegacyRooms {
     /// newcomer, `peers` to everyone, and — once two pilots are present —
     /// broadcasts the current roster. A race starts only after every seated
     /// pilot explicitly readies up. Returns the joined room code.
-    fn join(&self, identity: &Identity, tx: mpsc::Sender<Outbox>) -> Result<String, ()> {
+    fn join(&self, identity: &Identity, tx: mpsc::Sender<Outbox>) -> Result<(String, Uuid), ()> {
         let mut reg = self.inner.write();
         let code = find_room(&mut reg, &identity.code, &identity.seed);
         let room = reg.rooms.get_mut(&code).ok_or(())?;
+        // The legacy device string is public, not a resumption credential.
+        // Never allow an unauthenticated duplicate to replace an active pilot.
+        if room.pilots.contains_key(&identity.id) {
+            let _ = tx.try_send(Outbox::Frame(frame(&Out::Error {
+                message: "Device already seated in this room.".into(),
+            })));
+            return Err(());
+        }
         if room.pilots.len() >= CAPACITY {
             let _ = tx.try_send(Outbox::Frame(frame(&Out::Error {
                 message: "That room is full (40 pilots).".into(),
@@ -209,7 +218,9 @@ impl LegacyRooms {
             return Err(());
         }
 
+        let connection_id = Uuid::new_v4();
         let pilot = Pilot {
+            connection_id,
             id: identity.id.clone(),
             name: identity.name.clone(),
             skin: identity.skin.clone(),
@@ -241,16 +252,23 @@ impl LegacyRooms {
         );
         broadcast_peers(room);
 
-        Ok(room.code.clone())
+        Ok((room.code.clone(), connection_id))
     }
 
     /// Remove a seat. Empty rooms are kept for the TTL so a quick rejoin can
     /// find them, then torn down by [`tick`](Self::tick).
-    fn leave(&self, code: &str, id: &str) {
+    fn leave(&self, code: &str, id: &str, connection_id: Uuid) {
         let mut reg = self.inner.write();
         let Some(room) = reg.rooms.get_mut(code) else {
             return;
         };
+        if !room
+            .pilots
+            .get(id)
+            .is_some_and(|p| p.connection_id == connection_id)
+        {
+            return;
+        }
         if room.pilots.remove(id).is_none() {
             return;
         }
@@ -265,18 +283,25 @@ impl LegacyRooms {
     }
 
     /// Dispatch an inbound legacy frame against a seated pilot.
-    fn on_message(&self, code: &str, id: &str, msg: In) {
+    fn on_message(&self, code: &str, id: &str, connection_id: Uuid, msg: In) {
         // An explicit `leave` is not a drop: free the seat now so peers see the
         // room shrink, exactly like the TypeScript gateway. Handled before the
         // registry lock is taken because `leave` acquires it itself.
         if let In::Leave = &msg {
-            self.leave(code, id);
+            self.leave(code, id, connection_id);
             return;
         }
         let mut reg = self.inner.write();
         let Some(room) = reg.rooms.get_mut(code) else {
             return;
         };
+        if !room
+            .pilots
+            .get(id)
+            .is_some_and(|p| p.connection_id == connection_id)
+        {
+            return;
+        }
         let pilot = room.pilots.get_mut(id);
         match msg {
             In::State { x, y, r, d } => {
@@ -331,7 +356,7 @@ impl LegacyRooms {
                 broadcast_peers(room);
                 maybe_start(room);
             }
-            In::Finish { time, d } => finish(room, id, time, d),
+            In::Finish { time, d } => finish(room, id, time, d, self.motion_policy.max_distance),
             // Handled at the top of this function, before the registry lock.
             In::Leave => {}
         }
@@ -365,8 +390,14 @@ impl LegacyRooms {
                     broadcast(room, &Out::Left { id: sid.clone() });
                 }
             }
-            if !stale.is_empty() && !room.pilots.is_empty() {
-                broadcast_peers(room);
+            if !stale.is_empty() {
+                if room.pilots.is_empty() {
+                    room.started_at = 0;
+                    room.finish_order.clear();
+                    room.empty_since = now;
+                } else {
+                    broadcast_peers(room);
+                }
             }
 
             let pilots: Vec<(String, f64, f64, f64, f64)> = room
@@ -457,8 +488,22 @@ fn fresh_code(reg: &Registry) -> String {
     }
 }
 
-/// Authoritative finish: the server assigns places by arrival order.
-fn finish(room: &mut Room, id: &str, time: f64, distance: f64) {
+/// Places are assigned by arrival order, not proof of fair completion.
+/// Keep the last movement-validated distance instead of accepting an
+/// unverified finish frame as a movement sample.
+fn finish(room: &mut Room, id: &str, time: f64, distance: f64, max_distance: f64) {
+    if !time.is_finite()
+        || time < 0.0
+        || !distance.is_finite()
+        || distance < 0.0
+        || distance > max_distance
+        || room
+            .finish_order
+            .iter()
+            .any(|finished_id| finished_id == id)
+    {
+        return;
+    }
     let Some(pilot) = room.pilots.get_mut(id) else {
         return;
     };
@@ -466,7 +511,6 @@ fn finish(room: &mut Room, id: &str, time: f64, distance: f64) {
         return;
     }
     pilot.finished = true;
-    pilot.distance = pilot.distance.max(distance);
     pilot.last_seen = Instant::now();
     room.finish_order.push(id.to_string());
     let place = room.finish_order.len();
@@ -594,8 +638,8 @@ async fn serve_legacy(socket: WebSocket, rooms: Arc<LegacyRooms>, identity: Iden
     let (tx, rx) = mpsc::channel::<Outbox>(OUT_QUEUE);
     let writer = tokio::spawn(writer_task(sink, rx));
 
-    let code = match rooms.join(&identity, tx) {
-        Ok(code) => code,
+    let (code, connection_id) = match rooms.join(&identity, tx) {
+        Ok(lease) => lease,
         Err(()) => {
             let _ = writer.await;
             return;
@@ -611,11 +655,11 @@ async fn serve_legacy(socket: WebSocket, rooms: Arc<LegacyRooms>, identity: Iden
             Err(_) => break,
         };
         if let Ok(msg) = serde_json::from_slice::<In>(&payload) {
-            rooms.on_message(&code, &identity.id, msg);
+            rooms.on_message(&code, &identity.id, connection_id, msg);
         }
     }
 
-    rooms.leave(&code, &identity.id);
+    rooms.leave(&code, &identity.id, connection_id);
     let _ = writer.await;
 }
 
@@ -740,10 +784,10 @@ mod tests {
             code: "ROOM".into(),
             seed: "2026-09-11".into(),
         };
-        let code = rooms.join(&a, tx_a).unwrap();
+        let (code, connection_id) = rooms.join(&a, tx_a).unwrap();
         rooms.join(&b, tx_b).unwrap();
 
-        rooms.on_message(&code, &a.id, In::Leave);
+        rooms.on_message(&code, &a.id, connection_id, In::Leave);
 
         // The remaining pilot is told about it without waiting for a socket close.
         let mut frames: Vec<String> = Vec::new();
@@ -768,6 +812,105 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_identity_cannot_replace_active_pilot_or_stale_handle_mutate_rejoined_pilot() {
+        let rooms = LegacyRooms::new();
+        let identity = Identity {
+            id: "p1".into(),
+            name: "Original".into(),
+            skin: "sunbird".into(),
+            hue: 0.0,
+            code: "ROOM".into(),
+            seed: "s".into(),
+        };
+        let (tx, _rx) = mpsc::channel(16);
+        let (code, old) = rooms.join(&identity, tx).unwrap();
+        let (duplicate, _rx_duplicate) = mpsc::channel(16);
+        assert!(rooms.join(&identity, duplicate).is_err());
+        assert_eq!(
+            rooms.inner.read().rooms[&code].pilots[&identity.id].connection_id,
+            old
+        );
+        rooms.leave(&code, &identity.id, old);
+        let (new_tx, _rx_new) = mpsc::channel(16);
+        let (_, new) = rooms.join(&identity, new_tx).unwrap();
+        rooms.on_message(&code, &identity.id, old, In::Ready { ready: true });
+        rooms.leave(&code, &identity.id, old);
+        let reg = rooms.inner.read();
+        let pilot = &reg.rooms[&code].pilots[&identity.id];
+        assert_eq!(pilot.connection_id, new);
+        assert!(!pilot.ready);
+    }
+
+    #[test]
+    fn finish_cannot_replace_validated_distance_or_award_repeat_place() {
+        let rooms = LegacyRooms::new();
+        let identity = Identity {
+            id: "p1".into(),
+            name: "Pilot".into(),
+            skin: "sunbird".into(),
+            hue: 0.0,
+            code: "ROOM".into(),
+            seed: "s".into(),
+        };
+        let other = Identity {
+            id: "p2".into(),
+            name: "Second".into(),
+            skin: "sunbird".into(),
+            hue: 0.0,
+            code: "ROOM".into(),
+            seed: "s".into(),
+        };
+        let (tx, _rx) = mpsc::channel(16);
+        let (other_tx, _other_rx) = mpsc::channel(16);
+        let (code, lease) = rooms.join(&identity, tx).unwrap();
+        rooms.join(&other, other_tx).unwrap();
+        rooms.on_message(
+            &code,
+            &identity.id,
+            lease,
+            In::State {
+                x: 1.0,
+                y: 2.0,
+                r: 0.0,
+                d: 10.0,
+            },
+        );
+        rooms.on_message(
+            &code,
+            &identity.id,
+            lease,
+            In::Finish {
+                time: -1.0,
+                d: 10.0,
+            },
+        );
+        assert!(rooms.inner.read().rooms[&code].finish_order.is_empty());
+        rooms.on_message(
+            &code,
+            &identity.id,
+            lease,
+            In::Finish {
+                time: 2.0,
+                d: 10000.0,
+            },
+        );
+        assert_eq!(
+            rooms.inner.read().rooms[&code].pilots[&identity.id].distance,
+            10.0
+        );
+        rooms.leave(&code, &identity.id, lease);
+        let (tx2, _rx2) = mpsc::channel(16);
+        let (_, lease2) = rooms.join(&identity, tx2).unwrap();
+        rooms.on_message(
+            &code,
+            &identity.id,
+            lease2,
+            In::Finish { time: 3.0, d: 5.0 },
+        );
+        assert_eq!(rooms.inner.read().rooms[&code].finish_order.len(), 1);
+    }
+
+    #[test]
     fn state_with_nan_is_dropped() {
         let rooms = LegacyRooms::new();
         let (tx, _rx) = mpsc::channel(8);
@@ -779,12 +922,13 @@ mod tests {
             code: "ROOM".into(),
             seed: "2026-09-11".into(),
         };
-        let code = rooms.join(&identity, tx).unwrap();
+        let (code, connection_id) = rooms.join(&identity, tx).unwrap();
 
         // Valid state accepted
         rooms.on_message(
             &code,
             &identity.id,
+            connection_id,
             In::State {
                 x: 1.0,
                 y: 2.0,
@@ -796,6 +940,7 @@ mod tests {
         rooms.on_message(
             &code,
             &identity.id,
+            connection_id,
             In::State {
                 x: f64::NAN,
                 y: 2.0,
@@ -806,6 +951,7 @@ mod tests {
         rooms.on_message(
             &code,
             &identity.id,
+            connection_id,
             In::State {
                 x: 1.0,
                 y: f64::INFINITY,
@@ -834,12 +980,13 @@ mod tests {
             code: "ROOM".into(),
             seed: "2026-09-11".into(),
         };
-        let code = rooms.join(&identity, tx).unwrap();
+        let (code, connection_id) = rooms.join(&identity, tx).unwrap();
 
         // Back-to-back state messages should only be accepted once (rate limited)
         rooms.on_message(
             &code,
             &identity.id,
+            connection_id,
             In::State {
                 x: 1.0,
                 y: 2.0,
@@ -856,6 +1003,7 @@ mod tests {
         rooms.on_message(
             &code,
             &identity.id,
+            connection_id,
             In::State {
                 x: 100.0,
                 y: 200.0,

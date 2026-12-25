@@ -317,6 +317,7 @@ struct ReconnectTokenRequest {
     room_id: Uuid,
     seat_id: Uuid,
     generation: u64,
+    reconnect_token: Option<String>,
 }
 
 async fn issue_reconnect_token(
@@ -324,24 +325,28 @@ async fn issue_reconnect_token(
     Json(request): Json<ReconnectTokenRequest>,
 ) -> Result<Json<SeatGrant>, ApiError> {
     metrics::note_join_intent();
-    // Ownership check: the seat must exist AND the requested generation
-    // must be the seat's CURRENT generation. Seat ids are public (roster
-    // broadcasts), so issuing for an arbitrary (seat, generation) pair
-    // would let any room member mint a hijack token for a disconnected
-    // pilot.
-    match shared
-        .rooms
-        .seat_generation(request.room_id, request.seat_id)
+    // Refresh requires an unexpired, signed token for the exact identity.
+    // Public room/seat IDs and generation alone are not authorization.
+    let unauthorized = || ApiError {
+        status: StatusCode::UNAUTHORIZED,
+        error: ProtocolError::InvalidReconnectToken,
+    };
+    let claims = shared
+        .issuer
+        .verify(
+            request
+                .reconnect_token
+                .as_deref()
+                .ok_or_else(unauthorized)?,
+        )
+        .map_err(|_| unauthorized())?;
+    if claims.player_id != request.player_id
+        || claims.room_id != request.room_id
+        || claims.seat_id != request.seat_id
+        || claims.generation != request.generation
+        || !shared.rooms.claims_current(&claims)
     {
-        None => Err(ApiError {
-            status: StatusCode::NOT_FOUND,
-            error: ProtocolError::SeatNotFound,
-        })?,
-        Some(current) if current != request.generation => Err(ApiError {
-            status: StatusCode::CONFLICT,
-            error: ProtocolError::InvalidReconnectToken,
-        })?,
-        Some(_) => {}
+        return Err(unauthorized());
     }
     let token = shared
         .issuer
@@ -461,73 +466,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn token_issue_requires_a_real_seat() {
-        let shared = test_shared();
-        // Random seat ids must be rejected — seat ids are public and an
-        // unchecked issuer would mint hijack tokens.
-        let unknown = issue_reconnect_token(
-            State(shared.clone()),
-            Json(ReconnectTokenRequest {
-                player_id: Uuid::new_v4(),
-                room_id: Uuid::new_v4(),
-                seat_id: Uuid::new_v4(),
-                generation: 3,
-            }),
-        )
-        .await;
-        let response = unknown.into_response();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        let body = axum::body::to_bytes(response.into_body(), 4096)
-            .await
-            .unwrap();
-        assert!(String::from_utf8_lossy(&body).contains("seatNotFound"));
-
-        // A real seat: join, then mint for its current generation.
-        let outcome = shared
-            .rooms
-            .join("TOK1", "2026-09-16", "Pilot", "sunbird", None)
-            .unwrap();
-        let grant = outcome.grant;
-        let response = issue_reconnect_token(
-            State(shared.clone()),
-            Json(ReconnectTokenRequest {
-                player_id: grant.player_id,
-                room_id: grant.room_id,
-                seat_id: grant.seat_id,
-                generation: grant.generation,
-            }),
-        )
-        .await;
-        let Json(grant) = response.expect("token grant");
-        assert_eq!(grant.generation, 1);
-        assert!(grant.reconnect_token.starts_with("sb1."));
-    }
-
-    #[tokio::test]
-    async fn token_issue_rejects_stale_generation() {
+    async fn token_refresh_requires_current_signed_identity() {
         let shared = test_shared();
         let grant = shared
             .rooms
-            .join("TOK2", "2026-09-16", "Pilot", "sunbird", None)
+            .join("TOK1", "2026-09-16", "Pilot", "sunbird", None)
             .unwrap()
             .grant;
-        // After a reattach the generation bumps; the old generation must
-        // no longer mint tokens.
-        shared
-            .rooms
-            .reconnect(grant.room_id, grant.seat_id)
+        let token = shared
+            .issuer
+            .issue(
+                grant.player_id,
+                grant.room_id,
+                grant.seat_id,
+                grant.generation,
+            )
             .unwrap();
-        let stale = issue_reconnect_token(
-            State(shared),
-            Json(ReconnectTokenRequest {
-                player_id: grant.player_id,
-                room_id: grant.room_id,
-                seat_id: grant.seat_id,
-                generation: 1,
-            }),
+        let request = |player_id, reconnect_token| ReconnectTokenRequest {
+            player_id,
+            room_id: grant.room_id,
+            seat_id: grant.seat_id,
+            generation: grant.generation,
+            reconnect_token,
+        };
+        for req in [
+            request(grant.player_id, None),
+            request(grant.player_id, Some("bogus".into())),
+            request(Uuid::new_v4(), Some(token.clone())),
+        ] {
+            let result = issue_reconnect_token(State(shared.clone()), Json(req)).await;
+            assert_eq!(result.into_response().status(), StatusCode::UNAUTHORIZED);
+        }
+        let ok = issue_reconnect_token(
+            State(shared.clone()),
+            Json(request(grant.player_id, Some(token.clone()))),
         )
         .await;
-        assert_eq!(stale.into_response().status(), StatusCode::CONFLICT);
+        assert!(ok.is_ok());
+        let claims = shared.issuer.verify(&token).unwrap();
+        shared.rooms.reconnect(&claims).unwrap();
+        let stale =
+            issue_reconnect_token(State(shared), Json(request(grant.player_id, Some(token)))).await;
+        assert_eq!(stale.into_response().status(), StatusCode::UNAUTHORIZED);
     }
 
     #[test]

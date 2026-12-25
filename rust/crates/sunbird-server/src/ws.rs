@@ -22,7 +22,7 @@
 use crate::{
     auth::SeatTokenIssuer,
     metrics,
-    rooms::{JoinOutcome, RoomEvent, RoomManager, SEAT_TIMEOUT},
+    rooms::{JoinOutcome, RoomEvent, RoomManager, SeatLease, SEAT_TIMEOUT},
 };
 use axum::{
     extract::{
@@ -127,7 +127,7 @@ async fn serve_socket(socket: WebSocket, rooms: Arc<RoomManager>, issuer: Arc<Se
         let _ = sink.close().await;
     });
 
-    let mut seat: Option<(Uuid, Uuid)> = None; // (room_id, seat_id)
+    let mut seat: Option<SeatLease> = None;
     let mut forwarder: Option<JoinHandle<()>> = None;
 
     // Per-socket inbound rate limit (token bucket, see MSG_BUCKET_*).
@@ -170,7 +170,19 @@ async fn serve_socket(socket: WebSocket, rooms: Arc<RoomManager>, issuer: Arc<Se
                         if let Some(old) = forwarder.take() {
                             old.abort();
                         }
-                        forwarder = Some(spawn_forwarder(events, out_tx.clone()));
+                        if let Some(lease) = seat {
+                            forwarder = Some(spawn_forwarder(
+                                events,
+                                out_tx.clone(),
+                                rooms.clone(),
+                                lease,
+                            ));
+                        }
+                    }
+                    if seat.is_none() {
+                        if let Some(old) = forwarder.take() {
+                            old.abort();
+                        }
                     }
                     let mut dead = false;
                     for reply in replies {
@@ -211,14 +223,15 @@ async fn serve_socket(socket: WebSocket, rooms: Arc<RoomManager>, issuer: Arc<Se
         }
     }
 
-    // Socket gone: free the seat so the room can backfill.
+    // Socket gone: preserve the seat for the existing heartbeat-expiry window.
+    // Explicit Leave releases it; an obsolete connection must not delete its successor.
     if let Some(task) = forwarder.take() {
         task.abort();
     }
     drop(out_tx); // lets the writer drain and exit
-    if let Some((room_id, seat_id)) = seat {
-        let _ = rooms.leave(room_id, seat_id);
-        debug!(%room_id, %seat_id, "seat released on disconnect");
+    if let Some(lease) = seat {
+        rooms.disconnect(lease);
+        debug!(room_id = %lease.room_id, seat_id = %lease.seat_id, "socket disconnected; seat expires unless resumed");
     }
     let _ = writer.await;
 }
@@ -227,11 +240,16 @@ async fn serve_socket(socket: WebSocket, rooms: Arc<RoomManager>, issuer: Arc<Se
 fn spawn_forwarder(
     mut events: broadcast::Receiver<RoomEvent>,
     out: mpsc::Sender<ServerMessage>,
+    rooms: Arc<RoomManager>,
+    lease: SeatLease,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             match events.recv().await {
                 Ok(event) => {
+                    if !rooms.lease_current(lease) {
+                        break;
+                    }
                     if out.send(to_server_message(event)).await.is_err() {
                         break;
                     }
@@ -274,7 +292,7 @@ struct Handled {
 
 fn handle(
     rooms: &RoomManager,
-    seat: &mut Option<(Uuid, Uuid)>,
+    seat: &mut Option<SeatLease>,
     msg: ClientMessage,
     issuer: &SeatTokenIssuer,
 ) -> Result<Handled, ProtocolError> {
@@ -297,7 +315,7 @@ fn handle(
                 events,
             } = rooms.join(&room_code, &seed, &name, &skin, None)?;
             let grant = fill_reconnect_token(&grant, issuer);
-            *seat = Some((grant.room_id, grant.seat_id));
+            *seat = Some(SeatLease::from(&grant));
             Ok(Handled {
                 replies: vec![ServerMessage::Welcome {
                     version: PROTOCOL_VERSION,
@@ -310,8 +328,8 @@ fn handle(
         ClientMessage::Leave {
             room_id, seat_id, ..
         } => {
-            require_seat(seat, room_id, seat_id)?;
-            rooms.leave(room_id, seat_id)?;
+            let lease = require_seat(seat, room_id, seat_id)?;
+            rooms.leave(lease)?;
             *seat = None;
             Ok(Handled {
                 replies: vec![],
@@ -324,8 +342,8 @@ fn handle(
             ready,
             ..
         } => {
-            require_seat(seat, room_id, seat_id)?;
-            rooms.set_ready(room_id, seat_id, ready)?;
+            let lease = require_seat(seat, room_id, seat_id)?;
+            rooms.set_ready(lease, ready)?;
             Ok(Handled {
                 replies: vec![],
                 events: None,
@@ -334,8 +352,8 @@ fn handle(
         ClientMessage::Heartbeat {
             room_id, seat_id, ..
         } => {
-            require_seat(seat, room_id, seat_id)?;
-            rooms.heartbeat(room_id, seat_id)?;
+            let lease = require_seat(seat, room_id, seat_id)?;
+            rooms.heartbeat(lease)?;
             Ok(Handled {
                 replies: vec![],
                 events: None,
@@ -362,19 +380,16 @@ fn handle(
             let claims = issuer
                 .verify(&reconnect_token)
                 .map_err(|_| ProtocolError::InvalidReconnectToken)?;
-            if claims.room_id != room_id
-                || claims.seat_id != seat_id
-                || rooms.seat_generation(room_id, seat_id) != Some(claims.generation)
-            {
+            if claims.room_id != room_id || claims.seat_id != seat_id {
                 return Err(ProtocolError::InvalidReconnectToken);
             }
             let JoinOutcome {
                 grant,
                 room,
                 events,
-            } = rooms.reconnect(room_id, seat_id)?;
+            } = rooms.reconnect(&claims)?;
             let grant = fill_reconnect_token(&grant, issuer);
-            *seat = Some((grant.room_id, grant.seat_id));
+            *seat = Some(SeatLease::from(&grant));
             Ok(Handled {
                 replies: vec![ServerMessage::Welcome {
                     version: PROTOCOL_VERSION,
@@ -406,12 +421,12 @@ fn fill_reconnect_token(
 }
 
 fn require_seat(
-    seat: &Option<(Uuid, Uuid)>,
+    seat: &Option<SeatLease>,
     room_id: Uuid,
     seat_id: Uuid,
-) -> Result<(), ProtocolError> {
+) -> Result<SeatLease, ProtocolError> {
     match seat {
-        Some((r, s)) if *r == room_id && *s == seat_id => Ok(()),
+        Some(lease) if lease.room_id == room_id && lease.seat_id == seat_id => Ok(*lease),
         _ => Err(ProtocolError::SeatNotFound),
     }
 }
@@ -452,7 +467,7 @@ mod reconnect_tests {
             .grant;
 
         // 1. Bogus token: rejected.
-        let mut seat: Option<(Uuid, Uuid)> = None;
+        let mut seat: Option<SeatLease> = None;
         let err = handle(
             &rooms,
             &mut seat,
@@ -497,10 +512,17 @@ mod reconnect_tests {
             }
             other => panic!("expected welcome, got {other:?}"),
         }
-        assert_eq!(seat, Some((grant.room_id, grant.seat_id)));
+        assert_eq!(
+            seat,
+            Some(SeatLease {
+                room_id: grant.room_id,
+                seat_id: grant.seat_id,
+                generation: grant.generation + 1
+            })
+        );
 
         // 3. The pre-bump token is now stale even though it was genuine.
-        let mut other: Option<(Uuid, Uuid)> = None;
+        let mut other: Option<SeatLease> = None;
         let err = handle(
             &rooms,
             &mut other,
@@ -534,7 +556,7 @@ mod reconnect_tests {
             )
             .unwrap();
         // Seat the socket with Join.
-        let mut seat: Option<(Uuid, Uuid)> = None;
+        let mut seat: Option<SeatLease> = None;
         handle(
             &rooms,
             &mut seat,

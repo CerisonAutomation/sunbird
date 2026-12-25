@@ -86,10 +86,12 @@ impl SeatTokenIssuer {
         if prefix != TOKEN_PREFIX_V1 {
             return Err(anyhow!("unsupported token prefix"));
         }
-        let expected = self.sign(payload64.as_bytes())?;
-        if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) {
-            return Err(anyhow!("token signature mismatch"));
-        }
+        let signature = hex::decode(signature).context("invalid token signature")?;
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.key)
+            .map_err(|_| anyhow!("invalid signing key"))?;
+        mac.update(payload64.as_bytes());
+        mac.verify_slice(&signature)
+            .map_err(|_| anyhow!("token signature mismatch"))?;
         let payload =
             base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, payload64)
                 .context("invalid token payload")?;
@@ -98,7 +100,7 @@ impl SeatTokenIssuer {
         if claims.v != sunbird_protocol::PROTOCOL_VERSION {
             return Err(anyhow!("unsupported claim version"));
         }
-        if OffsetDateTime::now_utc().unix_timestamp() > claims.expires_at_unix {
+        if OffsetDateTime::now_utc().unix_timestamp() >= claims.expires_at_unix {
             return Err(anyhow!("token expired"));
         }
         Ok(claims)
@@ -113,17 +115,6 @@ impl SeatTokenIssuer {
 }
 
 type HmacSha256 = Hmac<Sha256>;
-
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    let length = left.len().max(right.len());
-    let mut diff = (left.len() ^ right.len()) as u8;
-    for index in 0..length {
-        let a = left.get(index).copied().unwrap_or_default();
-        let b = right.get(index).copied().unwrap_or_default();
-        diff |= a ^ b;
-    }
-    diff == 0
-}
 
 #[cfg(test)]
 mod tests {
@@ -168,6 +159,28 @@ mod tests {
         bad.replace_range(token.len() - 1.., &flipped.to_string());
         assert_ne!(bad, token, "tampering must actually change the token");
         assert!(issuer.verify(&bad).is_err());
+    }
+
+    #[test]
+    fn expired_and_noncanonical_signature_tokens_are_rejected() {
+        let issuer = SeatTokenIssuer::new(
+            b"unit-test-only-credential-material",
+            Duration::from_secs(30),
+        );
+        let expired = issuer
+            .issue_at(
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+                1,
+                OffsetDateTime::now_utc() - Duration::from_secs(60),
+            )
+            .unwrap();
+        assert!(issuer.verify(&expired).is_err());
+        let valid = issuer
+            .issue(Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), 1)
+            .unwrap();
+        assert!(issuer.verify(&(valid + &"00".repeat(256))).is_err());
     }
 
     #[test]

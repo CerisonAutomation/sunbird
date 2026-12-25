@@ -6,7 +6,7 @@ resolver = "2"
 edition = "2021"
 license = "UNLICENSED"
 publish = false
-rust-version = "1.75"
+rust-version = "1.88"
 
 [workspace.dependencies]
 anyhow = { version = "1", features = ["backtrace"] }
@@ -28,7 +28,6 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "syn
 tower = "0.5"
 tower-http = { version = "0.6", features = ["cors", "limit", "timeout", "trace"] }
 tracing = "0.1"
-tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "time"] }
 url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }

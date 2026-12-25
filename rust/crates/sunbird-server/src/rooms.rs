@@ -53,6 +53,7 @@ struct Seat {
     name: String,
     skin: String,
     ready: bool,
+    connected: bool,
     generation: u64,
     joined_at: Instant,
     last_heartbeat: Instant,
@@ -86,7 +87,7 @@ impl Room {
                     name: s.name.clone(),
                     skin: s.skin.clone(),
                     ready: s.ready,
-                    reconnecting: false,
+                    reconnecting: !s.connected,
                 })
                 .collect(),
         }
@@ -99,6 +100,24 @@ pub struct JoinOutcome {
     pub grant: SeatGrant,
     pub room: RoomPublic,
     pub events: broadcast::Receiver<RoomEvent>,
+}
+
+/// Server-owned authority for one connection generation. Client frames never
+/// supply a generation; the socket receives this lease after join/reconnect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeatLease {
+    pub room_id: Uuid,
+    pub seat_id: Uuid,
+    pub generation: u64,
+}
+impl From<&SeatGrant> for SeatLease {
+    fn from(g: &SeatGrant) -> Self {
+        Self {
+            room_id: g.room_id,
+            seat_id: g.seat_id,
+            generation: g.generation,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -177,6 +196,7 @@ impl RoomManager {
             name,
             skin,
             ready: false,
+            connected: true,
             generation: 1,
             joined_at: now,
             last_heartbeat: now,
@@ -204,14 +224,20 @@ impl RoomManager {
 
     /// Remove a seat. Empty rooms are torn down; a departing host hands the
     /// room to the longest-seated pilot.
-    pub fn leave(&self, room_id: Uuid, seat_id: Uuid) -> Result<(), ProtocolError> {
+    pub fn leave(&self, lease: SeatLease) -> Result<(), ProtocolError> {
+        let SeatLease {
+            room_id,
+            seat_id,
+            generation,
+        } = lease;
         let mut reg = self.inner.write();
         let room = reg
             .rooms
             .get_mut(&room_id)
             .ok_or(ProtocolError::RoomNotFound)?;
         let before = room.seats.len();
-        room.seats.retain(|s| s.seat_id != seat_id);
+        room.seats
+            .retain(|s| s.seat_id != seat_id || s.generation != generation || !s.connected);
         if room.seats.len() == before {
             return Err(ProtocolError::SeatNotFound);
         }
@@ -233,12 +259,12 @@ impl RoomManager {
 
     /// Flip a seat's ready flag. When every seat is ready (and at least two
     /// are present) the race starts and a `Started` event is broadcast.
-    pub fn set_ready(
-        &self,
-        room_id: Uuid,
-        seat_id: Uuid,
-        ready: bool,
-    ) -> Result<bool, ProtocolError> {
+    pub fn set_ready(&self, lease: SeatLease, ready: bool) -> Result<bool, ProtocolError> {
+        let SeatLease {
+            room_id,
+            seat_id,
+            generation,
+        } = lease;
         let mut reg = self.inner.write();
         let room = reg
             .rooms
@@ -247,7 +273,7 @@ impl RoomManager {
         let seat = room
             .seats
             .iter_mut()
-            .find(|s| s.seat_id == seat_id)
+            .find(|s| s.seat_id == seat_id && s.generation == generation && s.connected)
             .ok_or(ProtocolError::SeatNotFound)?;
         seat.ready = ready;
         seat.last_heartbeat = Instant::now();
@@ -267,7 +293,12 @@ impl RoomManager {
     }
 
     /// Record a heartbeat; unknown seats error so zombie sockets get closed.
-    pub fn heartbeat(&self, room_id: Uuid, seat_id: Uuid) -> Result<(), ProtocolError> {
+    pub fn heartbeat(&self, lease: SeatLease) -> Result<(), ProtocolError> {
+        let SeatLease {
+            room_id,
+            seat_id,
+            generation,
+        } = lease;
         let mut reg = self.inner.write();
         let room = reg
             .rooms
@@ -276,40 +307,59 @@ impl RoomManager {
         let seat = room
             .seats
             .iter_mut()
-            .find(|s| s.seat_id == seat_id)
+            .find(|s| s.seat_id == seat_id && s.generation == generation && s.connected)
             .ok_or(ProtocolError::SeatNotFound)?;
         seat.last_heartbeat = Instant::now();
         Ok(())
     }
 
-    /// The seat's current generation, when the seat still exists.
-    /// Reconnect tokens are single-generation: a token issued for
-    /// generation N stops authorising once the seat is reattached (N+1),
-    /// so a captured token goes stale on first reuse.
-    pub fn seat_generation(&self, room_id: Uuid, seat_id: Uuid) -> Option<u64> {
+    /// Match the exact current signed identity, useful for refresh. The
+    /// atomic reconnect operation below separately validates under its write lock.
+    pub fn claims_current(&self, claims: &crate::auth::SeatClaims) -> bool {
         let reg = self.inner.read();
-        reg.rooms
-            .get(&room_id)?
-            .seats
-            .iter()
-            .find(|s| s.seat_id == seat_id)
-            .map(|s| s.generation)
+        reg.rooms.get(&claims.room_id).is_some_and(|room| {
+            room.seats.iter().any(|s| {
+                s.seat_id == claims.seat_id
+                    && s.player_id == claims.player_id
+                    && s.generation == claims.generation
+            })
+        })
     }
 
-    /// Reattach to an existing seat after a dropped socket. Bumps the seat
-    /// generation (invalidating older tokens) and returns a fresh grant.
-    pub fn reconnect(&self, room_id: Uuid, seat_id: Uuid) -> Result<JoinOutcome, ProtocolError> {
+    pub fn lease_current(&self, lease: SeatLease) -> bool {
+        let reg = self.inner.read();
+        reg.rooms.get(&lease.room_id).is_some_and(|room| {
+            room.seats.iter().any(|s| {
+                s.seat_id == lease.seat_id && s.generation == lease.generation && s.connected
+            })
+        })
+    }
+
+    /// Check signed identity and consume its generation under ONE write lock.
+    /// Two callers holding the same valid token cannot both reattach.
+    pub fn reconnect(
+        &self,
+        claims: &crate::auth::SeatClaims,
+    ) -> Result<JoinOutcome, ProtocolError> {
         let mut reg = self.inner.write();
         let room = reg
             .rooms
-            .get_mut(&room_id)
-            .ok_or(ProtocolError::RoomNotFound)?;
+            .get_mut(&claims.room_id)
+            .ok_or(ProtocolError::InvalidReconnectToken)?;
         let seat = room
             .seats
             .iter_mut()
-            .find(|s| s.seat_id == seat_id)
-            .ok_or(ProtocolError::SeatNotFound)?;
-        seat.generation += 1;
+            .find(|s| {
+                s.seat_id == claims.seat_id
+                    && s.player_id == claims.player_id
+                    && s.generation == claims.generation
+            })
+            .ok_or(ProtocolError::InvalidReconnectToken)?;
+        seat.generation = seat
+            .generation
+            .checked_add(1)
+            .ok_or(ProtocolError::InvalidReconnectToken)?;
+        seat.connected = true;
         seat.last_heartbeat = Instant::now();
         let grant = SeatGrant {
             room_id: room.id,
@@ -326,6 +376,25 @@ impl RoomManager {
             room: room_public,
             events,
         })
+    }
+
+    /// Keep a dropped connection's seat until the heartbeat sweeper removes it.
+    /// This is generation-scoped: a displaced socket cannot mark a new holder offline.
+    pub fn disconnect(&self, lease: SeatLease) {
+        let mut reg = self.inner.write();
+        let Some(room) = reg.rooms.get_mut(&lease.room_id) else {
+            return;
+        };
+        let Some(seat) = room.seats.iter_mut().find(|s| {
+            s.seat_id == lease.seat_id && s.generation == lease.generation && s.connected
+        }) else {
+            return;
+        };
+        seat.connected = false;
+        if !room.started {
+            seat.ready = false;
+        }
+        let _ = room.events.send(RoomEvent::Roster(room.to_public()));
     }
 
     /// Sweep seats whose heartbeats went silent, then drop empty rooms.
@@ -509,12 +578,9 @@ mod tests {
         let mgr = RoomManager::new();
         let a = join(&mgr, "READY", "a");
         let b = join(&mgr, "READY", "b");
-        assert!(!mgr
-            .set_ready(a.room.id, a.grant.seat_id, true)
-            .expect("ready a"));
+        assert!(!mgr.set_ready((&a.grant).into(), true).expect("ready a"));
         assert!(
-            mgr.set_ready(b.room.id, b.grant.seat_id, true)
-                .expect("ready b"),
+            mgr.set_ready((&b.grant).into(), true).expect("ready b"),
             "last ready starts the race"
         );
         // A started room refuses new joins.
@@ -527,25 +593,81 @@ mod tests {
         let mgr = RoomManager::new();
         let a = join(&mgr, "HANDS", "host");
         let b = join(&mgr, "HANDS", "next");
-        mgr.leave(a.room.id, a.grant.seat_id).expect("host leaves");
+        mgr.leave((&a.grant).into()).expect("host leaves");
         let stats = mgr.stats();
         assert_eq!(stats.seats, 1);
-        mgr.leave(b.room.id, b.grant.seat_id).expect("last leaves");
+        mgr.leave((&b.grant).into()).expect("last leaves");
         assert_eq!(mgr.stats().rooms, 0, "empty room is torn down");
         // Same code can be reused afterwards.
         let again = join(&mgr, "HANDS", "fresh");
         assert_eq!(again.room.pilots.len(), 1);
     }
 
+    fn claims(g: &SeatGrant) -> crate::auth::SeatClaims {
+        let issuer = crate::auth::SeatTokenIssuer::new(
+            b"unit-test-only-credential-material",
+            Duration::from_secs(30),
+        );
+        issuer
+            .verify(
+                &issuer
+                    .issue(g.player_id, g.room_id, g.seat_id, g.generation)
+                    .unwrap(),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn concurrent_reconnect_consumes_generation_once_and_revokes_old_lease() {
+        let mgr = RoomManager::new();
+        let a = join(&mgr, "RACE1", "pilot");
+        let old = SeatLease::from(&a.grant);
+        let claims = claims(&a.grant);
+        let barrier = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            let one = scope.spawn(|| {
+                barrier.wait();
+                mgr.reconnect(&claims)
+            });
+            let two = scope.spawn(|| {
+                barrier.wait();
+                mgr.reconnect(&claims)
+            });
+            [one.join().unwrap(), two.join().unwrap()]
+        });
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        let fresh = SeatLease::from(&results.into_iter().find_map(Result::ok).unwrap().grant);
+        assert!(mgr.heartbeat(old).is_err());
+        assert!(mgr.set_ready(old, true).is_err());
+        assert!(mgr.leave(old).is_err());
+        assert!(mgr.heartbeat(fresh).is_ok());
+        assert_eq!(mgr.stats().seats, 1);
+    }
+
     #[test]
     fn reconnect_bumps_generation() {
         let mgr = RoomManager::new();
         let a = join(&mgr, "RECON", "flaky");
-        let again = mgr
-            .reconnect(a.room.id, a.grant.seat_id)
-            .expect("reconnect");
+        let again = mgr.reconnect(&claims(&a.grant)).expect("reconnect");
         assert_eq!(again.grant.generation, a.grant.generation + 1);
         assert_eq!(again.grant.player_id, a.grant.player_id);
+    }
+
+    #[test]
+    fn dropped_socket_can_resume_but_cannot_change_or_disconnect_its_successor() {
+        let mgr = RoomManager::new();
+        let a = join(&mgr, "RECO2", "pilot");
+        let old = SeatLease::from(&a.grant);
+        mgr.disconnect(old);
+        assert!(mgr.heartbeat(old).is_err());
+        let next = mgr.reconnect(&claims(&a.grant)).unwrap();
+        let fresh = SeatLease::from(&next.grant);
+        mgr.disconnect(old);
+        assert!(mgr.lease_current(fresh));
+        assert!(mgr.set_ready(fresh, true).is_ok());
+        mgr.disconnect(fresh);
+        assert!(!mgr.lease_current(fresh));
+        assert_eq!(mgr.stats().seats, 1);
     }
 
     #[test]
