@@ -104,7 +104,38 @@ cargo run --locked -p sunbird-server
 ```
 
 The locked dependency graph requires at least Rust 1.88, and the workspace
-packages declare that floor. Tests for this review were run on Rust 1.101.0;
-the exact minimum toolchain and container image still require independent
-verification. Run fmt, clippy and the locked tests/build locally before
+packages declare that floor. The exact locked workspace completed all 56
+Rust tests on both 1.88.0 and 1.101.0 in the local review environment; the
+container image still requires independent verification. Run fmt, clippy and the locked tests/build locally before
 release; hosted workflows are not currently present in this checkout.
+
+### Local multiplayer gate
+
+From the repository root, install the pinned JavaScript dependencies with
+`pnpm install --frozen-lockfile`, then run:
+
+```sh
+node scripts/rust-local-gate.mjs
+```
+
+The gate builds and tests the locked Rust workspace, starts only its own
+fresh loopback server on an OS-assigned ephemeral port, and generates a new
+synthetic reconnect secret. It does not accept a deployment URL or inherit
+Sunbird deployment settings. It runs real HTTP and WebSocket session tests,
+including simultaneous replay of the same generation, stale-socket
+mutation denial, disconnect/resume, and legacy duplicate identity denial.
+It then runs the existing 40-pilot legacy bot harness for a bounded seeded
+race, requiring every client to receive state, all four planned drops to
+resume in the same room, observed unique finish places, no protocol errors,
+and zero harness-detected impossible movement. Failure or timeout exits
+nonzero and tears down the local processes.
+
+Review status: the locked Rust 1.88.0 test suite passed and the new gate
+passed Node syntax validation. The new end-to-end/40-client gate has **not
+yet been executed**: the subsequent standard binary build was stopped
+after dependency-cache invalidation restarted a cold rebuild. Run this
+gate on a complete local toolchain before claiming a load result.
+
+Passing this is evidence for the tested loopback workload, not production
+capacity, authenticated account identity, independent fair scoring,
+arbitrary anti-cheat coverage, or hosted deployment verification.
