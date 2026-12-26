@@ -1,11 +1,11 @@
-# 🐦 Sunbird
+# Sunbird
 
 > A one-button, side-scrolling arcade glider. Hold to dive, release to soar, chase the daylight across procedurally generated islands.
 
 
 ## What it is
 
-Sunbird is a complete HTML5 arcade game: 8 flight modes, 40-pilot races, daily/weekly PvE, tournaments, 60+ skins with real mechanical perks, a season pass, ghost replays, and portal-ready builds — all running fully offline with zero required backend.
+Sunbird is a browser-based arcade glider with solo flight modes, local practice, ghost races, progression systems and optional online multiplayer. Core solo gameplay runs without a backend; live races and shared services require separately deployed infrastructure.
 
 - **1P** — daytrip / zenith / distance / coin rush / perfect / endless, plus campaign, mastery, missions, collections
 - **PvP** — 40-pilot mass race (live pilots + time-shifted leaderboard ghosts), ranked duels, Stormfront Royale, `#rival=` zero-server challenge links
@@ -20,28 +20,13 @@ Brand and promotional assets (logos, screenshots, promo video) are published as 
 [GitHub Release](https://github.com/CerisonAutomation/sunbird/releases/tag/media-kit-v1)
 rather than committed, to keep clones fast. Nothing in the game build references them.
 
-## Engineering quality
+## Engineering and verification
 
-| | |
-|---|---|
-| **Automated tests** | **1,973** across **179** spec files |
-| Test code | 27,500 lines |
-| Game source | 46,427 lines |
-| **Test-to-source ratio** | **0.59** |
-| Unit / game logic | 1,840 |
-| End-to-end journeys | 78 |
-| Server / API | 47 |
-| Multiplayer | 8 |
+The client uses a fixed-step physics simulation and separates local practice from server-owned race outcomes. The Rust workspace defines a shared multiplayer protocol and server-side race checks; the browser application uses TypeScript, React and Three.js.
 
-Everything in that table is countable from this repository:
+The December 2026 review recorded **56 locked Rust tests passing on Rust 1.88.0 and 1.101.0**. See [rust/README.md](./rust/README.md) for exact local verification and limitations. The [consolidation audit](docs/audits/CONSOLIDATION_AUDIT.md) records historical browser and unit-suite results; those are not a fresh run against this documentation change.
 
-```bash
-find . -name "*.spec.ts" -o -name "*.test.ts" -o -name "*.test.tsx" | wc -l   # 179
-grep -rhoE "^\s*(test|it)(\.each)?\s*\(" --include="*.spec.ts" --include="*.test.ts" | wc -l   # 1,973
-```
-
-Modules under test include the anti-cheat layer, the economy, the campaign and career
-progression systems, and the maths core.
+Test inventory is not an execution count. Run the gates below against the actual commit and report runner totals, failures and environment.
 
 ## Quality gates
 
@@ -50,13 +35,11 @@ progression systems, and the maths core.
 | `pnpm verify` | typecheck, typecheck:server, unit, server tests, production build |
 | `pnpm poki:preflight` | UI audit, portal builds, portal verification, build isolation check, Poki audit |
 | `pnpm test:coverage` | coverage reporting |
-| `pnpm pvp:check` / `botsim:40` | multiplayer integrity and a 40-pilot race simulation |
+| `pnpm pvp:check` / `pnpm botsim:40` | multiplayer integrity and a 40-pilot race simulation |
 
 Hosted CI workflows are not configured in this checkout; run the documented local gates before release.
 
-Recommended independent security and quality checks (not currently proven hosted gates):
-**gitleaks** for secret detection, **semgrep** for SAST, **knip** for unused code and
-dependencies, **pyright** for type checking, **SonarQube** for code quality gates.
+Suggested additional gates: secret scanning, dependency and static analysis, and unused-code checks. They are not represented as active hosted gates.
 
 ---
 
@@ -68,7 +51,7 @@ dependencies, **pyright** for type checking, **SonarQube** for code quality gate
 | UI / HUD | React 19 + TypeScript 5.9 (strict) |
 | Bundler / style | Vite 7 + Tailwind CSS v4 |
 | Physics | Fixed-step deterministic client sim (`Bird.step()`, bit-exact tested) |
-| Audio | Zero-asset procedural WebAudio synth (SFX + adaptive score, portal-safe) |
+| Audio | Zero-asset procedural WebAudio synth (SFX + adaptive score) |
 | Payments | Coin economy in every build — the client loads no payment processor (`@stripe/stripe-js` is not a dependency; `Payments.ts` returns `null` from every processor entry point). `backend/` ships an optional server-authoritative Stripe webhook so a deployment that sells SKUs can grant them ([DEPLOY.md §5](./DEPLOY.md)) |
 | Multiplayer | Self-hosted Rust room server ([rust/](./rust/)) — lobby, seats, synchronized starts, server-authoritative finish order and a movement envelope that rejects impossible client positions |
 | Leaderboard | Vercel Functions ([api/](./api/)) + Upstash Redis, on-device fallback ([LEADERBOARD_API.md](./LEADERBOARD_API.md)) |
@@ -82,14 +65,14 @@ dependencies, **pyright** for type checking, **SonarQube** for code quality gate
 corepack enable
 pnpm install --frozen-lockfile
 pnpm dev            # game on :5173
-cargo run --release -p sunbird-server   # optional: multiplayer rooms on :8080
+(cd rust && cargo run --release -p sunbird-server)   # optional multiplayer rooms
 ```
 
 Open `http://localhost:5173`. The dev server proxies `/mp` to the Rust room server.
 
 ## Environment variables
 
-Copy `.env.example` → `.env.local`. All variables are optional — the game runs fully offline without any.
+Copy `.env.example` → `.env.local`. Local solo gameplay can run without these settings; online services require deployment-specific configuration.
 
 | Variable | Description |
 |---|---|
@@ -105,14 +88,12 @@ Copy `.env.example` → `.env.local`. All variables are optional — the game ru
 | `npm run dev` | Start Vite dev server |
 | `npm run build` | Production bundle (chunked; Vercel/PWA) |
 | `npm run build:vercel` | Same as `build` (explicit CDN target) |
-| `npm run build:itch` | Single-file bundle → `dist-itch/` |
-| `npm run build:poki` / `build:crazy` / `build:generic` | Portal zips (see [PORTAL_PUBLISHING.md](./PORTAL_PUBLISHING.md)) |
-| `npm run build:portals` | All three portal zips |
-| `npm run test:mp` | Multiplayer protocol smoke against a running server |
+| `pnpm build:poki` | Poki packaging (see [PORTAL_PUBLISHING.md](./PORTAL_PUBLISHING.md)) |
+| `npm run build:portals` | Build portal artifacts defined by the manifest |
 | `npm run isolation:check` | Source-level split: the Rust stack stays platform-agnostic, the Poki edition stays Netlib P2P + AUDS, and neither leaks into the other |
 | `npm run typecheck` | TypeScript type-check without emit |
 | `npm test` | Run the full Vitest suite |
-| `npm run pvp:check` | **Online stack, proven end to end**: boots the real room server on a scratch port and runs the protocol smoke, the live two-client PvP suite, the pilot-directory contract and the public room list against it |
+| `pnpm pvp:check` | Runs local multiplayer protocol and room tests; inspect runner output for the tested transport and environment |
 | `npm run audit:ui` | Static UX/UI audit: dead buttons, null element refs, unlabelled controls, inline layout that media queries cannot override, unstyled classes and missing narrow-screen rules |
 | `npm run test:pvp` / `test:lookup` | The same live suites against an already-running server (`VITE_MULTIPLAYER_URL=ws://127.0.0.1:8790/mp`) |
 | `npm run test:server` | Social-backend suite (routes, storage, rooms) |
@@ -134,22 +115,15 @@ Copy `.env.example` → `.env.local`. All variables are optional — the game ru
 For the flight/performance changes and measurement limits, see [Flight & performance audit](docs/audits/FLIGHT_PERFORMANCE_AUDIT.md).
 
 - **Unit** — `npm test`: pure-function coverage across PvP rating, challenges, mastery, economy, ghost codecs, protocol parsing, and bit-exact `Bird.step()` determinism on seeded terrain.
-- **Stability** — the suite is loop-safe: 100 consecutive runs green with zero flakes (each run is independent; no shared state, no wall-clock dependence — season/week tests are timezone-independent).
 - **Multiplayer smoke** — `npm run test:mp` joins two real WebSocket clients to the same room through the dev proxy and asserts roster visibility plus live state frames (`peers-visible=true`, 5+ frames in 4 s).
 - **Load** — `npm run botsim:40`: 40 real WebSocket pilots on the shipped protocol. The local Rust harness can require cheat containment (`--require-anticheat`); no currently active hosted gate is claimed. The same harness runs against the Node reference server (`server/sunbird-server.mjs`), where both implementations must agree: a dropped pilot has to come back to the *same room* it was racing in, and finish places must stay unique per race.
 - **Rust** — `cargo fmt --check`, `cargo clippy --locked`, `cargo test --workspace --locked` in [rust/](./rust/).
 
-## Builds & portals
+## Builds and platform review
 
-| Target | Upload to | Ads | Payments |
-|---|---|---|---|
-| `dist/` (default) | Vercel / self-host | None (own interstitial) | Coins only — no processor wired |
-| `sunbird-poki.zip` | Poki Inspector | Poki commercial + rewarded | Stripped |
-| `sunbird-crazy.zip` | CrazyGames portal | CrazyGames midgame + rewarded (+ banner slot) | Stripped |
-| `sunbird-generic.zip` | GameDistribution, Yandex, itch.io, Newgrounds, GameMonetize, Lagged, Coolmath, Kongregate, Armor, GamePix, Famobi, SoftGames | None (host injects) | Stripped |
-| `dist-itch/` | Direct-host / itch.io raw HTML | None | As configured |
+The manifest exposes `pnpm build`, `pnpm build:vercel`, `pnpm build:poki` and `pnpm build:portals`. See [PORTAL_PUBLISHING.md](./PORTAL_PUBLISHING.md) for target-specific packaging and the submission checklist. Build and verify the exact artifact for each target; portal acceptance, ad behavior and platform approval require separate verification.
 
-Every portal zip is self-contained (`index.html` + `icons/` + `fonts/`), uses only relative paths, boots from any CDN subpath, mutes on tab-hide/ads, fires `gameplayStart/Stop` + loading signals, and degrades to local ghosts/boards with no backend. Full compliance matrix and QA checklist: [PORTAL_PUBLISHING.md](./PORTAL_PUBLISHING.md).
+A local build or synthetic multiplayer run is not proof of a hosted live service. The standalone game and optional network services have different deployment requirements.
 
 ### Multiplayer: two transports, one interface
 
@@ -182,8 +156,7 @@ public/         PWA manifest, service worker, icons, self-hosted fonts
 ## Docs index
 
 **Start at [`docs/README.md`](./docs/README.md)** — the canonical map: one doc per
-topic, generated artefacts marked, snapshots dated and statused. `pnpm docs:audit`
-fails the build on a broken link, an orphan doc, or a snapshot without a status.
+topic, generated artefacts marked, snapshots dated and statused. The repository has an audit script, but the root package does not expose a docs:audit command.
 
 - [docs/README.md](./docs/README.md) — "I want to…" navigation, canonical vs generated vs snapshot
 - [docs/HANDOFF.md](./docs/HANDOFF.md) — current state, standing decisions, traps, next queue
@@ -204,7 +177,7 @@ fails the build on a broken link, an orphan doc, or a snapshot without a status.
 - **Frontend** — Vercel: `vercel deploy --prod` (config in `vercel.json`). See [DEPLOY.md](./DEPLOY.md).
 - **Leaderboard** — Vercel Functions in `api/`, persisted in Upstash Redis (required for production; in-memory fallback for previews).
 - **Multiplayer** — Self-hosted Rust: `docker compose up -d --build` (Rust server + TS social backend, see [DEPLOY.md](./DEPLOY.md)) or `cargo build --release -p sunbird-server`. In-memory rooms cost nothing while empty. See [rust/README.md](./rust/README.md).
-- **Portals** — `npm run build:portals` produces submission-ready zips for Poki, CrazyGames, and 10+ generic HTML5 portals.
+- **Portals** — `npm run build:portals` creates target artifacts according to the current script; inspect each artifact and complete platform-specific verification before submission.
 
 ## Game systems
 
