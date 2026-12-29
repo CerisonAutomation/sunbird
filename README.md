@@ -42,7 +42,7 @@ progression systems, and the maths core.
 | `pnpm test:coverage` | coverage reporting |
 | `pnpm pvp:check` / `botsim:40` | multiplayer integrity and a 40-pilot race simulation |
 
-The former hosted workflows were retired in December 2026. Run `pnpm gate` and the Rust workspace checks locally to establish a fresh result for the exact revision. The source-only UI, isolation and documentation audits can run separately. The translation debt ratchet is currently above its toast baseline; the full suite, production artifact and browser gates require fresh execution. Historical results are not release approval.
+The former hosted workflows were retired in December 2026. Run `pnpm gate` and the Rust workspace checks locally to establish a fresh result for the exact revision. The source-only UI, isolation and documentation audits can run separately. The translation debt ratchet remains 15 toast calls above its existing baseline (235 vs 220); the full suite, production artifact and browser gates require fresh execution. Historical results are not release approval.
 
 ---
 

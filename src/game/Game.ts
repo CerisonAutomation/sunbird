@@ -31,7 +31,7 @@ import { SlopeChain } from "./SlopeChain";
 import { RoomWatcher, ROOM_POLL_MS, roomSummaryLine, summarizeRooms, type LiveRoom } from "./RoomBrowser";
 import { Leaderboard, loadPilotName, savePilotName, isLeaderboardOnline, type BoardMetric, type BoardPage, type BoardScope } from "./Leaderboard";
 import { generatePilotName, isPilotNameClean, moderatePilotName, pilotNameRejection } from "./pilotNameGenerator";
-import { adoptPortalLocale, setLocale, whenLocaleReady, type SupportedLocale } from "../i18n";
+import { adoptPortalLocale, setLocale, t, whenLocaleReady, type SupportedLocale } from "../i18n";
 import { Tournaments, TRAILS, weekKey, type PrizeGrant } from "./Tournaments";
 import {
   dailyChallenge,
@@ -822,7 +822,7 @@ export class Game {
         this.modeId = rival.mode as ModeId;
         this.mode = modeById(this.modeId);
       }
-      this.hud.toast(`🥊 ${rival.name} challenged you: beat ${rival.distance} m on their hills`, "quest");
+      this.hud.toast(t("toast.rival.challenge", { name: rival.name, distance: rival.distance }, `🥊 ${rival.name} challenged you: beat ${rival.distance} m on their hills`), "quest");
       this.telemetry.track("rival_received", { distance: rival.distance, mode: this.modeId });
     }
 
@@ -962,8 +962,8 @@ export class Game {
     window.setTimeout(() => {
       if (this.disposed) return;
       if (this.save.recoveredFromCorruption) this.hud.toast("⚠ Save couldn't be read — kept a backup, starting fresh", "warn");
-      if (streakReward > 0) this.hud.toast(`Day ${this.save.state.streak.days} streak · +${streakReward} coins`, "gold");
-      if (vipGift > 0) this.hud.toast(`VIP daily gift · +${vipGift} coins`, "vip");
+      if (streakReward > 0) this.hud.toast(t("hud.toast.streakDay", { n: this.save.state.streak.days, c: streakReward }, `Day ${this.save.state.streak.days} streak · +${streakReward} coins`), "gold");
+      if (vipGift > 0) this.hud.toast(t("hud.toast.vipGift", { n: vipGift }, `VIP daily gift · +${vipGift} coins`), "vip");
     }, 700);
     this.telemetry.track("session_start", {
       gold: this.save.state.gold,
@@ -1492,7 +1492,7 @@ export class Game {
         this.save.state.firstFlightDone = true;
         this.save.addCoins(50);
         this.save.persist();
-        this.hud.toast("🕊 First flight complete · +50 coins — the sky is yours", "gold");
+        this.hud.toast(t("hud.toast.firstFlight", { n: 50 }, "🕊 First flight complete · +50 coins — the sky is yours"), "gold");
         this.particles.emitConfetti(this.bird.x, this.bird.y + 3);
       }
     }
@@ -1517,9 +1517,9 @@ export class Game {
           this.ghostPassed = true;
           this.save.addGhostBeat();
           const newTrophies = this.achievements.checkNew();
-          for (const t of newTrophies) this.hud.toast(`Trophy: ${t.title}`, "gold");
+          for (const trophy of newTrophies) this.hud.toast(t("hud.toast.trophy", { title: trophy.title }, `Trophy: ${trophy.title}`), "gold");
           if (newTrophies.length > 0) this.audio.trophy();
-          this.hud.toast("Passed your ghost! 👻", "quest");
+          this.hud.toast(t("toast.ghost.passed", undefined, "Passed your ghost! 👻"), "quest");
           this.audio.ding();
           this.bonus += 30;
           this.awardXp(XP_RULES.ghostBeat);
@@ -1536,7 +1536,7 @@ export class Game {
         // message — toasting every thermal doubled the same text on screen.
         if (!this.thermalToasted && this.hintTimer < 40) {
           this.thermalToasted = true;
-          this.hud.toast("Thermal — release to ride it", "power");
+          this.hud.toast(t("hud.toast.thermal", undefined, "Thermal — release to ride it"), "power");
         }
       },
       onGustStart: () => {
@@ -1751,7 +1751,7 @@ export class Game {
         // tangential touchdown at speed on a downslope: reward the finesse
         this.bonus += 10;
         this.audio.butter();
-        this.hud.toast("Butter landing +10", "cloud");
+        this.hud.toast(t("hud.toast.butterLanding", { n: 10 }, "Butter landing +10"), "cloud");
         this.particles.burstRing(this.bird.x, this.bird.y, 0xffffff);
       }
     }
@@ -1779,7 +1779,7 @@ export class Game {
         this.audio.ridgeSkim();
         this.fireMoment("phew", { popup: false });
         this.popupAtBird("RIDGE SKIM! +15", "power");
-        this.hud.toast(`Ridge skim +${pts}`, "cloud");
+        this.hud.toast(t("hud.toast.ridgeSkim", { n: pts }, `Ridge skim +${pts}`), "cloud");
         this.particles.emitDust(this.bird.x, this.terrain.heightAt(this.bird.x) + 0.4, this.bird.speed(), slope);
       }
     } else if (this.bird.altitude > 6 || this.bird.grounded) {
@@ -1934,7 +1934,7 @@ export class Game {
           this.particles.burstRing(x, y, 0x9ae8ff);
           this.particles.emitSonicBoom(x, y);
           this.glow(0.8);
-          this.hud.toast(`Sky gem +${value}`, "gold");
+          this.hud.toast(t("hud.toast.skyGem", { n: value }, `Sky gem +${value}`), "gold");
           if (this.runGems % 2 === 1) this.hud.toast(quip(GEM_QUIPS, this.runGems), "gold");
         }
         this.haptic(8);
@@ -1994,7 +1994,7 @@ export class Game {
     if (!this.distanceRecordCrossed && this.bestAtStart > 0 && runDist > this.bestAtStart) {
       this.distanceRecordCrossed = true;
       this.audio.fanfare();
-      this.hud.toast("👑 NEW DISTANCE RECORD — keep flying!", "gold");
+      this.hud.toast(t("hud.toast.newRecord", undefined, "👑 NEW DISTANCE RECORD — keep flying!"), "gold");
       this.flash("perfect");
       this.particles.emitConfetti(this.bird.x, this.bird.y + 4);
       this.glow(0.9);
@@ -2024,7 +2024,7 @@ export class Game {
     if (this.rival && !this.rivalBeatenToast && this.seed === this.rival.seed && runDist >= this.rival.distance) {
       this.rivalBeatenToast = true;
       this.audio.rivalDown();
-      this.hud.toast(`🥊 Passed ${this.rival.name}'s mark — keep flying!`, "gold");
+      this.hud.toast(t("toast.rival.passed", { name: this.rival.name }, `🥊 Passed ${this.rival.name}'s mark — keep flying!`), "gold");
     }
 
     // Finish line (Race / Mass Race) — reached by distance, not by clock.
@@ -2177,7 +2177,7 @@ export class Game {
       this.goalPop = `${g.label} ✓  +${g.reward}`;
       this.goalPopKind = "quest";
       this.goalPopT = 2.6;
-      this.hud.toast(`Goal complete +${g.reward}`, "quest");
+      this.hud.toast(t("hud.toast.goalComplete", { n: g.reward }, `Goal complete +${g.reward}`), "quest");
       this.particles.emitConfetti(this.bird.x, this.bird.y + 3);
       this.bump();
     }
@@ -2197,7 +2197,7 @@ export class Game {
     if (linked) {
       this.bonus += linked.points;
       this.audio.ringPass(linked.chain);
-      this.hud.toast(`SLOPE FLOW ×${linked.chain} +${linked.points}`, linked.chain >= 3 ? "gold" : "cloud");
+      this.hud.toast(t("hud.toast.slopeFlow", { n: linked.chain, p: linked.points }, `SLOPE FLOW ×${linked.chain} +${linked.points}`), linked.chain >= 3 ? "gold" : "cloud");
     }
     if (res.rating === "none") {
       if (this.bird.launchSpeed > 18) this.audio.chirp();
@@ -2271,7 +2271,7 @@ export class Game {
     this.particles.emitConfetti(this.bird.x, this.bird.y + 1);
     this.popupAtBird(this.bopWord(), "bop");
     this.camera.punch(4);
-    this.hud.toast("🌻 Sunflower bounce +80", "gold");
+    this.hud.toast(t("hud.toast.sunflower", { n: 80 }, "🌻 Sunflower bounce +80"), "gold");
     this.glow(0.55);
     this.haptic([20, 10, 40]);
     this.telemetry.track("sunflower", {});
@@ -2317,7 +2317,7 @@ export class Game {
     if (!was) {
       this.audio.feverOn();
       this.audio.setMusicMode("fever");
-      this.hud.toast("FEVER", "fever");
+      this.hud.toast(t("hud.toast.fever", undefined, "FEVER"), "fever");
       this.flash("fever");
       this.glow(0.95);
       this.particles.emitFeverBurst(this.bird.x, this.bird.y);
@@ -2384,7 +2384,7 @@ export class Game {
     this.particles.emitSonicBoom(x, y);
     if (this.ringChain >= 3) {
       this.particles.emitConfetti(x, y + 2);
-      this.hud.toast(`RING CHAIN ×${this.ringChain} +${pts}`, "gold");
+      this.hud.toast(t("hud.toast.ringChain", { n: this.ringChain, p: pts }, `RING CHAIN ×${this.ringChain} +${pts}`), "gold");
       this.flash("fever");
       this.glow(0.6);
       // The ring chord already marks the chain; a five-note fanfare on every
@@ -3218,7 +3218,7 @@ export class Game {
     // off the ghost network; this guard keeps them out of local replays too.
     const beatGhost = this.seed.startsWith("fly-") ? false : this.ghostRecorder.commit(this.seed, stats.distance);
     if (beatGhost) {
-      this.hud.toast("New personal ghost recorded", "gold");
+      this.hud.toast(t("toast.ghost.recorded", undefined, "New personal ghost recorded"), "gold");
       this.telemetry.track("ghost_new", { distance: Math.round(stats.distance) });
     }
 
@@ -3299,7 +3299,7 @@ export class Game {
           this.hud.toast(this.challengeOutcome, "gold");
           if (res === "clear") {
             this.save.addCoins(g.clearBonus);
-            this.hud.toast(`🏆 GAUNTLET CLEARED · +${g.clearBonus} coins`, "gold");
+            this.hud.toast(t("hud.toast.gauntletCleared", { n: g.clearBonus }, `🏆 GAUNTLET CLEARED · +${g.clearBonus} coins`), "gold");
             this.platform?.measure("event", "gauntlet-clear", "complete");
             this.platform?.happyTime();
             if (this.save.ownTrail("trail_gauntlet")) this.hud.toast("✨ Stormline trail unlocked!", "gold");
@@ -3414,15 +3414,15 @@ export class Game {
     });
 
     if (tierAfter > tierBefore) {
-      this.hud.toast(`Nest Pass Lv.${tierAfter} unlocked — claim it!`, "gold");
+      this.hud.toast(t("hud.toast.nestPassUnlock", { n: tierAfter }, `Nest Pass Lv.${tierAfter} unlocked — claim it!`), "gold");
       this.audio.island();
     }
     if (this.claimedQuests.length) {
       const total = this.claimedQuests.reduce((a, q) => a + q.reward, 0);
-      this.hud.toast(`Quest complete · +${total} coins`, "quest");
+      this.hud.toast(t("hud.toast.questComplete", { n: total }, `Quest complete · +${total} coins`), "quest");
     }
-    if (this.newlyCompleted.length) this.hud.toast("Nest upgraded!", "island");
-    for (const t of newTrophies) this.hud.toast(`Trophy: ${t.title}`, "gold");
+    if (this.newlyCompleted.length) this.hud.toast(t("hud.toast.nestUpgraded", undefined, "Nest upgraded!"), "island");
+    for (const trophy of newTrophies) this.hud.toast(t("hud.toast.trophy", { title: trophy.title }, `Trophy: ${trophy.title}`), "gold");
     if (newTrophies.length > 0) this.audio.trophy();
 
     const runs = this.save.state.runsPlayed;
@@ -3465,7 +3465,7 @@ export class Game {
     if (this.vipActive && !now) {
       this.vipActive = false;
       this.vipExpiredNotice = true;
-      this.hud.toast("VIP expired — perks paused", "warn");
+      this.hud.toast(t("hud.toast.vipExpired", undefined, "VIP expired — perks paused"), "warn");
       this.telemetry.track("vip_expired", {});
       this.bump();
     } else if (!this.vipActive && now) {
@@ -3484,9 +3484,9 @@ export class Game {
     // Only swap hills while resting in the menu — a midnight rollover mid-run
     // must never yank the terrain out from under a live flight.
     if (this.state === "menu" && this.seedMode === "today") this.rebuildWorld(today);
-    if (reward > 0) this.hud.toast(`Day ${this.save.state.streak.days} streak · +${reward} coins`, "gold");
-    if (gift > 0) this.hud.toast(`VIP daily gift · +${gift} coins`, "vip");
-    this.hud.toast("New hills today", "island");
+    if (reward > 0) this.hud.toast(t("hud.toast.streakDay", { n: this.save.state.streak.days, c: reward }, `Day ${this.save.state.streak.days} streak · +${reward} coins`), "gold");
+    if (gift > 0) this.hud.toast(t("hud.toast.vipGift", { n: gift }, `VIP daily gift · +${gift} coins`), "vip");
+    this.hud.toast(t("hud.toast.newHills", undefined, "New hills today"), "island");
     this.telemetry.track("day_rollover", { date: today });
     this.bump();
   }
@@ -3718,7 +3718,7 @@ export class Game {
             this.multiplierClaimed = true;
             this.save.addCoins(bonus);
             this.audio.chapterFanfare();
-            this.hud.toast(`3× flight bonus — +● ${bonus} coins`, "gold");
+            this.hud.toast(t("hud.toast.flightBonus", { m: 3, n: bonus }, `3× flight bonus — +● ${bonus} coins`), "gold");
           }
         }
         this.bump();
@@ -3956,7 +3956,7 @@ export class Game {
           // Pack loads before the re-render: UI never paints half-switched
           // text, and the confirmation toast lands once strings are live.
           void setLocale(id as SupportedLocale).then(() => {
-            this.hud.toast(`Language updated`, "info");
+            this.hud.toast(t("hud.settings.languageUpdated", undefined, `Language updated`), "info");
             this.bump();
           });
         }
@@ -4665,14 +4665,14 @@ export class Game {
       case "room-size": {
         const n = Math.max(5, Math.min(40, parseInt(id || "40", 10) || 40));
         this.roomSize = n;
-        this.hud.toast(`Field size · ${n} rivals`, "info");
+        this.hud.toast(t("toast.field.size", { n }, `Field size · ${n} rivals`), "info");
         this.bump();
         break;
       }
       case "room-skill":
         this.roomSkill = (id as "chill" | "sharp" | "ace") || "sharp";
         this.massRace.setFieldSkill(this.roomSkill === "ace" ? 1.25 : this.roomSkill === "chill" ? 0.7 : 1);
-        this.hud.toast(`Rival skill · ${this.roomSkill}`, "info");
+        this.hud.toast(t("toast.rival.skill", { skill: t(`race.skill.${this.roomSkill}`, undefined, this.roomSkill) }, `Rival skill · ${this.roomSkill}`), "info");
         this.bump();
         break;
       case "room-shuffle":
@@ -6457,7 +6457,7 @@ export class Game {
       this.multiplierClaimed = true;
       this.save.addCoins(bonus);
       this.audio.chapterFanfare();
-      this.hud.toast(`3× flight bonus — +● ${bonus} coins`, "gold");
+      this.hud.toast(t("hud.toast.flightBonus", { m: 3, n: bonus }, `3× flight bonus — +● ${bonus} coins`), "gold");
       platform.measure("reward", "results-coin-multiplier", "granted");
     } else {
       this.hud.toast("No reward this time — the 3× bonus is still on the card", "warn");

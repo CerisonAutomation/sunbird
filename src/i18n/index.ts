@@ -224,12 +224,13 @@ export function t(key: string, params?: Record<string, string | number>, default
     const rawText = pack[key] ?? EN[key] ?? defaultText;
     if (!rawText) return defaultText ?? key;
     if (!params) return rawText;
-    let result = rawText;
-    for (const [k, v] of Object.entries(params)) {
-      const strVal = String(v);
-      result = result.split(`{{${k}}}`).join(strVal).split(`{${k}}`).join(strVal);
-    }
-    return result;
+    // Substitute once: values supplied by the player may themselves contain
+    // braces and must not be interpreted as another translation placeholder.
+    return rawText.replace(/\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}/g,
+      (token, double: string | undefined, single: string | undefined) => {
+        const name = double ?? single!;
+        return Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : token;
+      });
   } catch {
     return defaultText ?? key;
   }
@@ -250,10 +251,26 @@ export function tSource(source: string): string {
     // copy. Treating `${value}` as a wildcard makes the empty prefix/suffix
     // match almost every text node and replaces real UI with the raw template.
     if (entry.sourceText.includes("${")) continue;
-    const parts = entry.sourceText.split(/\$?\{\{?[^{}]+\}?\}/g);
-    if (parts.length < 2) continue;
-    const pattern = new RegExp(`^${parts.map(escapeRegExp).join(".*?")}$`);
-    if (pattern.test(source)) return t(entry.key, undefined, source);
+    const tokens = [...entry.sourceText.matchAll(/\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}/g)];
+    if (!tokens.length) continue;
+    const parts = entry.sourceText.split(/\{\{[A-Za-z_][A-Za-z0-9_]*\}\}|\{[A-Za-z_][A-Za-z0-9_]*\}/g);
+    // A wholly unanchored template must not capture arbitrary UI content.
+    if (!parts.some((part) => part.trim())) continue;
+    const pattern = new RegExp(`^${parts.map(escapeRegExp).join("([\\s\\S]*?)")}$`);
+    const match = pattern.exec(source);
+    if (!match) continue;
+    const params: Record<string, string> = Object.create(null);
+    let consistent = true;
+    for (const [index, token] of tokens.entries()) {
+      const name = (token[1] ?? token[2])!;
+      const value = match[index + 1]!;
+      if (Object.prototype.hasOwnProperty.call(params, name) && params[name] !== value) {
+        consistent = false;
+        break;
+      }
+      params[name] = value;
+    }
+    if (consistent) return t(entry.key, params, source);
   }
   return source;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { SUPPORTED_LOCALES, formatNumberLocalized, matchLocale } from "../index";
+import { SUPPORTED_LOCALES, formatNumberLocalized, getLocale, matchLocale, setLocale, t, tSource } from "../index";
 import barrel from "../translations.barrel.json";
 
 /**
@@ -192,5 +192,37 @@ describe("source → barrel coverage (the direction that was missing)", () => {
       }
     }
     expect([...unknown].map(([key, file]) => `${key}  (${file})`)).toEqual([]);
+  });
+});
+
+describe("gameplay toast translation", () => {
+  it("preserves reward amounts and rival names through legacy source matching", async () => {
+    const original = getLocale();
+    try {
+      await setLocale("en");
+      expect(tSource("Day 4 streak · +250 coins")).toBe("Day 4 streak · +250 coins");
+      expect(tSource("🥊 Rook challenged you: beat 1200 m on their hills")).toBe(
+        "🥊 Rook challenged you: beat 1200 m on their hills",
+      );
+      await setLocale("es");
+      expect(tSource("🥊 Rook challenged you: beat 1200 m on their hills")).toBe(
+        "🥊 Rook te reta: supera 1200 m en sus colinas",
+      );
+      expect(tSource("Uncatalogued message")).toBe("Uncatalogued message");
+    } finally {
+      await setLocale(original);
+    }
+  });
+
+  it("substitutes parameters once without interpreting braces in player names", async () => {
+    const original = getLocale();
+    try {
+      await setLocale("en");
+      expect(t("toast.rival.challenge", { name: "Rook {distance}", distance: 1200 })).toBe(
+        "🥊 Rook {distance} challenged you: beat 1200 m on their hills",
+      );
+    } finally {
+      await setLocale(original);
+    }
   });
 });
