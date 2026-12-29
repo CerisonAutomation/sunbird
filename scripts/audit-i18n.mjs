@@ -45,7 +45,9 @@ const CATEGORIES = [
     label: "hud.toast() with literal copy",
     // A toast whose first argument is not a t() call. Both `hud.toast("x")` and
     // `hud.toast(\`x ${y}\`)` count; `hud.toast(t("k", …))` does not.
-    re: /(?:this\.)?(?:hud|this\.hud)\.toast\(\s*(?!t\(|\s*$)/g,
+    // Inspect the whole first-argument whitespace in the lookahead.
+    // Consuming whitespace before the lookahead can backtrack and count t().
+    re: /(?:this\.)?(?:hud|this\.hud)\.toast\((?!\s*t\s*\(|\s*$)/g,
   },
   {
     id: "screenTitle",
@@ -100,33 +102,47 @@ for (const target of TARGETS) {
 }
 
 const total = Object.values(counts).reduce((a, b) => a + b, 0);
-let baseline = { generated: "", note: "", categories: {}, total: 0 };
+let baseline = null;
+let baselineMissing = false;
 try {
   baseline = JSON.parse(readFileSync(BASELINE, "utf8"));
-} catch {
-  if (!bless) {
-    console.error(`❌ no baseline at ${relative(root, BASELINE)} — run: pnpm i18n:audit -- --bless`);
+} catch (error) {
+  // Bootstrap is explicit, but a malformed or unreadable existing ratchet
+  // must never be treated as permission to erase its history.
+  if (!(bless && error.code === "ENOENT")) {
+    console.error(`❌ Cannot read a valid baseline at ${relative(root, BASELINE)}: ${error.message}`);
     process.exit(1);
   }
+  baselineMissing = true;
+}
+if (!baselineMissing && (
+  !baseline || !CATEGORIES.every((c) => Number.isSafeInteger(baseline.categories?.[c.id]) && baseline.categories[c.id] >= 0) ||
+  baseline.total !== CATEGORIES.reduce((sum, c) => sum + baseline.categories[c.id], 0)
+)) {
+  console.error("❌ Invalid i18n debt baseline; repair it from version control before changing the ratchet.");
+  process.exit(1);
 }
 
-if (bless) {
-  baseline = {
+const regressions = baselineMissing ? [] : CATEGORIES.filter((c) => counts[c.id] > baseline.categories[c.id]);
+if (bless && regressions.length === 0) {
+  if (!baselineMissing && total === baseline.total) {
+    console.log("✓ No i18n debt reduction; existing baseline left unchanged.");
+    process.exit(0);
+  }
+  const next = {
     generated: new Date().toISOString().slice(0, 10),
     note:
       "Player-facing strings still rendered as English literals. Ratchet: this file may only go down. " +
-      "Translate a batch (barrel key + 36 locales in src/i18n/translations.barrel.json, then " +
+      "Translate a batch (barrel key + all supported locales in src/i18n/translations.barrel.json, then " +
       "node scripts/gen-i18n-packs.mjs), wire the t() call, re-bless.",
     categories: counts,
     total,
   };
-  writeFileSync(BASELINE, `${JSON.stringify(baseline, null, 2)}\n`);
+  writeFileSync(BASELINE, `${JSON.stringify(next, null, 2)}\n`);
   console.log(`✓ i18n debt baseline recorded — ${total} untranslated strings`);
   for (const cat of CATEGORIES) console.log(`  ${counts[cat.id].toString().padStart(4)}  ${cat.id} — ${cat.label}`);
   process.exit(0);
 }
-
-const regressions = CATEGORIES.filter((c) => counts[c.id] > (baseline.categories?.[c.id] ?? 0));
 console.log(`i18n debt — ${total} untranslated player-facing strings (baseline ${baseline.total ?? "?"})`);
 for (const cat of CATEGORIES) {
   const before = baseline.categories?.[cat.id] ?? 0;
@@ -142,7 +158,7 @@ if (regressions.length) {
     for (const o of offenders[cat.id]) console.error(`    ${o}`);
   }
   console.error(
-    "\n  Fix: add the key to src/i18n/translations.barrel.json (all 36 locales), run\n" +
+    "\n  Fix: add the key to src/i18n/translations.barrel.json (all supported locales), run\n" +
       "  `node scripts/gen-i18n-packs.mjs`, render it with t(key, params, defaultText).\n" +
       "  Only re-bless (`pnpm i18n:audit -- --bless`) when the count genuinely went DOWN.",
   );

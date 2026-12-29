@@ -2,7 +2,7 @@
 
 > A one-button, side-scrolling arcade glider. Hold to dive, release to soar, chase the daylight across procedurally generated islands.
 
-**Verification:** local quality gates; hosted GitHub Actions are currently paused.
+**Verification:** local quality gates; hosted GitHub Actions have not run against this candidate. The workflow is ready for review, not a passing CI result.
 
 ## What it is
 
@@ -42,7 +42,7 @@ progression systems, and the maths core.
 | `pnpm test:coverage` | coverage reporting |
 | `pnpm pvp:check` / `botsim:40` | multiplayer integrity and a 40-pilot race simulation |
 
-The former hosted workflows were retired in December 2026. Run `pnpm gate` and the Rust workspace checks locally to establish a fresh result for the exact revision. The source-only UI, isolation and documentation audits can run separately. The translation debt ratchet remains 15 toast calls above its existing baseline (235 vs 220); the full suite, production artifact and browser gates require fresh execution. Historical results are not release approval.
+The repaired CI workflow defines independent source, web/server, and Rust jobs for changes to `main`. The optional manual release gate additionally runs production, packaged-browser, and orientation tests. No current hosted pass is claimed; run these gates against the exact revision before release. The source-only UI, isolation and documentation audits pass locally on this branch. The translation debt ratchet remains 15 toast calls above its existing baseline (235 vs 220); the full suite, production artifact and browser gates require fresh execution. Historical results are not release approval.
 
 ---
 
