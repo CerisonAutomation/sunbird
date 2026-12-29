@@ -69,7 +69,7 @@ for (const file of rustFiles) {
 notes.push(`1. rust/: ${rustFiles.length} source files, 0 platform-integration references`);
 
 /* 2 — the P2P transport lives in exactly one module ------------------------ */
-const srcFiles = walk(path.join(ROOT, "src"), (f) => f.endsWith(".ts") && !f.includes("__tests__"));
+const srcFiles = walk(path.join(ROOT, "src"), (f) => /\.tsx?$/.test(f) && !f.includes("__tests__"));
 const netlibImporters = srcFiles.filter((f) => /from\s+["']@poki\/netlib["']/.test(read(f)));
 const expected = ["src/game/PokiNetlib.ts"];
 const unexpected = netlibImporters.map(rel).filter((p) => !expected.includes(p));
@@ -154,12 +154,27 @@ for (const dir of ["src/game/ecs", "src/game/store", "src/game/entities"]) {
 }
 const pkg = JSON.parse(read(path.join(ROOT, "package.json")));
 const allDeps = { ...pkg.dependencies, ...pkg.devDependencies };
-for (const dep of ["zustand", "@react-three/fiber", "@react-three/drei"]) {
+// The small UI/session adapter is not a second simulation store. Keep the
+// original anti-template gate, but enforce the exact vanilla import boundary.
+const ZUSTAND_UI = "src/state/uiStore.ts";
+const zustandImporters = srcFiles.map(file => ({
+  path: rel(file),
+  imports: [...read(file).matchAll(/(?:from\s+|import\s*\(\s*|import\s+|require\s*\(\s*)["'](zustand(?:\/[^"']*)?)["']/g)].map(match => match[1]),
+})).filter(entry => entry.imports.length > 0);
+for (const { path, imports } of zustandImporters) {
+  if (path !== ZUSTAND_UI || imports.some(specifier => specifier !== "zustand/vanilla")) {
+    failures.push(`${path}: Zustand is only allowed in ${ZUSTAND_UI} via zustand/vanilla; the engine remains imperative Game/Bird`);
+  }
+}
+if (allDeps.zustand && !zustandImporters.some(entry => entry.path === ZUSTAND_UI)) {
+  failures.push(`package.json contains unused Zustand; remove it rather than widening the UI-store boundary`);
+}
+for (const dep of ["@react-three/fiber", "@react-three/drei"]) {
   if (allDeps[dep]) {
     failures.push(`package.json depends on ${dep} — that is the R3F/Zustand template, not this Poki game`);
   }
 }
-notes.push("5. one-game gate: no parallel Viral/ECS/R3F modules");
+notes.push("5. one-game gate: no parallel Viral/ECS/R3F modules; Zustand confined to the vanilla UI/session adapter");
 
 /* --------------------------------------------------------------- report -- */
 for (const note of notes) console.log(`✓ ${note}`);

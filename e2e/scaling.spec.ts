@@ -41,11 +41,12 @@ for (const size of SIZES) {
       // Check bounds and overflow, not just visibility behind a clipped card.
       await app.expectMenuFits();
       await expect(page.locator('[data-ref="menuCard"] h1')).toBeVisible();
-      await expect(page.locator('[data-action="open-live"]')).toBeVisible();
+      await expect(app.homeAction("open-challenges")).toBeVisible();
 
-      // A race lobby must also fit (the densest screen).
-      await app.openMenu("open-live", "Race Lobby");
-      await expect(page.locator('[data-action="quick-match-instant"]')).toBeVisible();
+      // The consolidated Challenges race hub must also fit (the densest screen).
+      await app.openHomeMenu("open-challenges", "Challenges");
+      await expect(page.locator('[data-ref="menuCard"] [data-action="quick-match-instant"]')).toBeVisible();
+      await expect(page.locator('[data-ref="menuCard"] [data-action="ai-pvp"]')).toBeVisible();
       await app.expectMenuFits();
 
       expect(app.errors).toEqual([]);

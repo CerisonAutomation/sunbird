@@ -46,7 +46,7 @@ markdown — so this stays true instead of being true once.
 | [`HANDOFF.md`](./HANDOFF.md) | Current state, standing decisions, verification chain, next queue |
 | [`BENCHMARKS.md`](./BENCHMARKS.md) | Category comparison: what the best games do, what Sunbird adopted, what it exceeds |
 | [`DEPLOY.md`](../DEPLOY.md) | Hosting a build, env vars, edge functions |
-| [`PORTAL_PUBLISHING.md`](../PORTAL_PUBLISHING.md) | The four `VITE_PORTAL_TARGET` builds and their monetization matrix |
+| [`PORTAL_PUBLISHING.md`](../PORTAL_PUBLISHING.md) | Current build commands and historical monetization matrix |
 | [`SUBMISSION_CHECKLIST.md`](../SUBMISSION_CHECKLIST.md) | Human walkthrough of a portal submission |
 | [`PRODUCTION_READINESS_PLAN.md`](../PRODUCTION_READINESS_PLAN.md) | Service/ops gap register, verified against code |
 | [`LEGAL_SECURITY.md`](../LEGAL_SECURITY.md) | Legal + security evidence register (EU-facing) |
@@ -80,11 +80,12 @@ markdown — so this stays true instead of being true once.
 ## Verification chain
 
 ```bash
-pnpm gate          # lint · audit:ui · i18n:audit · docs:audit · typecheck (client+server)
-                   # · 1,781 unit tests · 48 server tests · verify:prod · build:portals
+pnpm gate          # lint · audit:ui · docs:audit · typecheck (client+server)
+                   # · unit/server tests · verify:prod · build:portals
                    # · verify:portals · audit:zips · verify:upload · verify:thumbnail
                    # · isolation:check · policy/artifact/mobile e2e
-pnpm verify:csp      # the built dist-poki bundle vs the CSP request (inside verify:portals)
+pnpm verify:csp      # the built dist-poki bundle vs the CSP request
+pnpm i18n:audit     # separate debt ratchet; no current green claim
 pnpm poki:preflight  # the portal half of the gate, ending in a live poki:audit --run
 pnpm poki:audit      # 131 extracted rules → 116 satisfied / 5 human actions / 10 informational
 ```
@@ -99,4 +100,4 @@ screen titles and the back-button label, so the `screenTitle` category is zero),
 poki 940 KB, crazy 927 KB, generic 925 KB — all passing the forbidden-string and
 foreign-portal-marker gates. The three
 Playwright stages of `pnpm gate` need browser binaries; in a sandbox that cannot
-download them they fail on environment, not on code, and CI runs them for real.
+download them they fail on environment, not on code, and a local browser installation is required; hosted CI is paused.

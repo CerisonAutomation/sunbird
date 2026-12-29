@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /**
  * Browser noise the HARNESS creates, not the game. Two known sources:
@@ -56,6 +56,16 @@ export class SunbirdPage {
   async resume(): Promise<void> {
     await this.page.locator('[data-action="resume"]').click();
     await expect(this.page.locator('[data-action="pause"]')).toBeVisible();
+  }
+  /** The canonical home navigation entry, never the first-flight shortcut. */
+  homeAction(action: string): Locator {
+    return this.page.locator(`[data-ref="menuCard"] .home-hub-grid [data-action="${action}"]`);
+  }
+  async openHomeMenu(action: string, title: string): Promise<void> {
+    const button = this.homeAction(action);
+    await expect(button).toHaveCount(1);
+    await button.click();
+    await expect(this.page.locator('[data-ref="menuCard"] .screen-head h2')).toHaveText(title);
   }
   async openMenu(action: string, title: string): Promise<void> {
     const card = this.page.locator('[data-ref="menuCard"]');

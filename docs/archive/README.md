@@ -20,6 +20,14 @@ evidence lives in [`../audits/`](../audits/).
 | [`TODO-ralph-loop-2026-09.md`](./TODO-ralph-loop-2026-09.md) | Completed task checklist from an automated iteration loop; every box ticked | [`../HANDOFF.md`](../HANDOFF.md) §5 for the live queue |
 | [`GAME_BACKLOG_2026-09-23.md`](./GAME_BACKLOG_2026-09-23.md) | The non-Poki work queue as it stood when the project went Poki-only (i18n batches 3+, their bundle cost, funnel backend, music pass 3, file decomposition, locale proofing). Parked, not abandoned | [`../HANDOFF.md`](../HANDOFF.md) §5, which is Poki-only now; move an item back there when work on it resumes |
 
+## Additional historical notes
+
+- [Completion checklist](./COMPLETION_CHECKLIST.md) — older task record with unfinished full verification.
+- [Original prompt note](../../ARCHIVE/poki-prompt-original.md) — archival tooling context, not production guidance.
+- [Modernization assessment](../../analysis/SUNBIRD_ASSESSMENT.md) — dated analysis; counts are not current.
+- [Multiplayer/social review](../multiplayer-social-audit.md) — earlier product notes, not a verified release.
+- [Agent workflow experiment](../../omnifusion/README.md) — repository tooling, separate from game architecture.
+
 ## The rule
 
 A document belongs here when following it would produce the wrong result. A parked queue belongs here for the same

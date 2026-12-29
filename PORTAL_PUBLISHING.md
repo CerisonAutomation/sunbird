@@ -1,6 +1,6 @@
 # Sunbird Portal Builds
 
-Sunbird ships four explicit build targets through `VITE_PORTAL_TARGET`:
+Current supported build commands produce the direct web build and the Poki package. The other targets below are historical integration notes, not verified or currently packaged release targets.
 
 | Target | Monetization path | Payments in this target | Notes |
 | --- | --- | --- | --- |
@@ -13,21 +13,20 @@ Sunbird ships four explicit build targets through `VITE_PORTAL_TARGET`:
 
 ```bash
 pnpm build:poki      # → sunbird-poki.zip
-pnpm build:crazy     # → sunbird-crazy.zip
-pnpm build:generic   # → sunbird-generic.zip
-pnpm build:portals   # all three
-pnpm verify:portals  # compliance gate over the three zips (0 = shippable)
+pnpm build:portals   # current Poki package
+pnpm verify:portals  # local compliance gate for the current Poki zip
+pnpm verify:csp      # compare packaged resources to the requested CSP
 ```
 
-Each zip is fully self-contained (single inlined `index.html` + `icons/` + `fonts/`),
+The current Poki zip is designed to be self-contained (single inlined `index.html` + `icons/` + `fonts/`),
 uses **only relative asset paths** (`base: "./"`), and boots from any subdirectory
 of any CDN — verified by serving the zip from a deep subpath and playing it.
 
-## Portal compliance matrix (what each portal checks, and how Sunbird passes)
+## Historical portal compliance matrix (reference only; rerun the gates for current evidence)
 
 | Requirement | Enforced by | How Sunbird complies |
 | --- | --- | --- |
-| No external payment providers | Poki, CrazyGames, GD, Yandex | No build loads one: `@stripe/stripe-js` is not a dependency, `Payments.ts` / `Payments.portal.ts` return `null` from every processor entry point, and VIP is earned with coins (plus optional host rewarded ads). Tripwire: `scripts/verify-portal.mjs` fails any zip containing `js.stripe.com`, `api.stripe.com`, `hooks.stripe.com`, `upstash` or a `pk_live_`/`pk_test_` key. |
+| No external payment providers | Poki, CrazyGames, GD, Yandex | The current client uses local coin receipts and has no Stripe SDK import in `src/`; verify the exact package before submission. Tripwire: `scripts/verify-portal.mjs` fails any zip containing `js.stripe.com`, `api.stripe.com`, `hooks.stripe.com`, `upstash` or a `pk_live_`/`pk_test_` key. |
 | No external links out of the iframe | All portals | There is no `window.open` anywhere in `src/`. The one outbound link — the hosted privacy policy, which Poki requires before it stores a custom CSP — goes through the platform API (`PokiSDK.openExternalLink`), is rendered only when the host advertises the `externalLink` capability, and `scripts/audit-zips.mjs` fails a zip containing `window.open(`, `location.href =` or an external `<a href>`. |
 | Relative asset paths (served from CDN subpaths) | All portals | `base: "./"` in vite config; no absolute `/asset` references (grep-verified in built html). |
 | Silent when tab is hidden | CrazyGames QA, Poki QA | `visibilitychange` pauses gameplay **and** hard-mutes the master audio bus (`setHiddenMuted`). |

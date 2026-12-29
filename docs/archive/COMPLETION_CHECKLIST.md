@@ -1,5 +1,7 @@
 # Sunbird completion checklist
 
+Status: historical checklist; unfinished full verification is not a release claim.
+
 ## Audit and language
 - [x] Confirm the correct repository and preserve the existing worktree.
 - [x] Generate a complete locale barrel and packs for every supported locale.

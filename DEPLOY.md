@@ -99,15 +99,9 @@ Upload the zip via Poki for Developers (Inspector). The build:
 - registers **no** service worker and ships **no** manifest link
 - shows portal-safe monetization only (no external checkout)
 
-## 3. CrazyGames
+## 3. Other portals (parked)
 
-```bash
-npm run build:crazy       # → sunbird-crazy.zip
-```
-
-Upload via the CrazyGames developer portal. Uses SDK v3 (`game.loadingStart/
-Stop`, `gameplayStart/Stop`, `ad.requestAd`, optional `banner.requestBanner`
-via `VITE_PORTAL_BANNER_ID`). Same graceful-degradation guarantees as Poki.
+The current package scripts do not produce CrazyGames or generic portal zips. Their historical integration notes remain in [PORTAL_PUBLISHING.md](./PORTAL_PUBLISHING.md); do not use them as a current submission procedure.
 
 ## 4. Self-hosted / itch.io style
 
