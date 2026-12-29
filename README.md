@@ -2,7 +2,7 @@
 
 > A one-button, side-scrolling arcade glider. Hold to dive, release to soar, chase the daylight across procedurally generated islands.
 
-[![CI](https://github.com/CerisonAutomation/sunbird/actions/workflows/ci.yml/badge.svg)](https://github.com/CerisonAutomation/sunbird/actions/workflows/ci.yml)
+> **Verification status:** GitHub-hosted CI was paused in December 2026. Local quality gates and the open [verification repair branch](https://github.com/CerisonAutomation/sunbird/tree/portfolio/quality-gates-20261229) are tracked separately; full current-revision tests and release builds have not yet been reverified.
 
 ## What it is
 
@@ -25,7 +25,7 @@ rather than committed, to keep clones fast. Nothing in the game build references
 
 | | |
 |---|---|
-| **Automated tests** | **1,973** across **179** spec files |
+| **Tracked test declarations** | **1,973** across **179** spec files (source inventory, not pass count) |
 | Test code | 27,500 lines |
 | Game source | 46,427 lines |
 | **Test-to-source ratio** | **0.59** |
@@ -34,7 +34,7 @@ rather than committed, to keep clones fast. Nothing in the game build references
 | Server / API | 47 |
 | Multiplayer | 8 |
 
-Everything in that table is countable from this repository:
+These are source-inventory counts, not executed test results:
 
 ```bash
 find . -name "*.spec.ts" -o -name "*.test.ts" -o -name "*.test.tsx" | wc -l   # 179
@@ -53,11 +53,7 @@ progression systems, and the maths core.
 | `pnpm test:coverage` | coverage reporting |
 | `pnpm pvp:check` / `botsim:40` | multiplayer integrity and a 40-pilot race simulation |
 
-CI runs on every push across `ci.yml`, `botsim.yml` and `rust.yml`.
-
-Secret scanning and static analysis are part of the workflow, not an afterthought:
-**gitleaks** for secret detection, **semgrep** for SAST, **knip** for unused code and
-dependencies, **pyright** for type checking, **SonarQube** for code quality gates.
+Hosted Actions workflows are intentionally paused. Do not interpret historic workflow results as evidence for this revision. The local UI audit passes, while documentation/isolation checks and localisation debt on the default branch need repair; the verification branch contains bounded fixes and explicitly records its remaining localisation debt. Full Vitest, production build, browser and Rust execution are pending on that candidate. Secret-scanning results are scoped to the inspected changes, not a guarantee of no historical exposure.
 
 ---
 
@@ -135,9 +131,9 @@ Copy `.env.example` → `.env.local`. All variables are optional — the game ru
 For the flight/performance changes and measurement limits, see [Flight & performance audit](docs/audits/FLIGHT_PERFORMANCE_AUDIT.md).
 
 - **Unit** — `npm test`: pure-function coverage across PvP rating, challenges, mastery, economy, ghost codecs, protocol parsing, and bit-exact `Bird.step()` determinism on seeded terrain.
-- **Stability** — the suite is loop-safe: 100 consecutive runs green with zero flakes (each run is independent; no shared state, no wall-clock dependence — season/week tests are timezone-independent).
+- **Stability** — the suite is designed for repeatability; a fresh repeated-run flake rate has not been measured on the current revision.
 - **Multiplayer smoke** — `npm run test:mp` joins two real WebSocket clients to the same room through the dev proxy and asserts roster visibility plus live state frames (`peers-visible=true`, 5+ frames in 4 s).
-- **Load** — `npm run botsim:40`: 40 real WebSocket pilots on the shipped protocol. Gated in `.github/workflows/botsim.yml`; the Rust job requires cheat containment (`--require-anticheat`), so a regression that lets a teleport through fails the build. The same harness runs against the Node reference server (`server/sunbird-server.mjs`), where both implementations must agree: a dropped pilot has to come back to the *same room* it was racing in, and finish places must stay unique per race.
+- **Load** — `npm run botsim:40`: 40 real WebSocket pilots on the shipped protocol. The harness can require cheat containment (`--require-anticheat`); the previously hosted workflow is paused. The same harness runs against the Node reference server (`server/sunbird-server.mjs`), where both implementations must agree: a dropped pilot has to come back to the *same room* it was racing in, and finish places must stay unique per race.
 - **Rust** — `cargo fmt --check`, `cargo clippy`, `cargo test` in [rust/](./rust/).
 
 ## Builds & portals
